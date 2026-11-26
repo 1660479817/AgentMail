@@ -2,6 +2,8 @@
 
 Protects DB body fields + attachment files on disk. The mail-api process
 holds the key and decrypts in memory for sync/search/send — not end-to-end.
+
+Client-side e2e bodies use enc:v2:… and are passed through untouched.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from config import ENV
 log = logging.getLogger("at_rest")
 
 PREFIX = "enc:v1:"
+E2E_PREFIX = "enc:v2:"
 _AAD = b"llmworld-mail-api-v1"
 _key: Optional[bytes] = None
 _warned = False
@@ -68,9 +71,21 @@ def _get_key() -> Optional[bytes]:
     return _key
 
 
+def _is_client_sealed_str(value: str) -> bool:
+    return value.startswith(E2E_PREFIX) or value.startswith(PREFIX)
+
+
+def _is_client_sealed_bytes(data: bytes) -> bool:
+    return data.startswith(E2E_PREFIX.encode("ascii")) or data.startswith(
+        PREFIX.encode("ascii")
+    )
+
+
 def seal_bytes(data: bytes, *, context: str = "") -> bytes:
+    if not data or _is_client_sealed_bytes(data):
+        return data
     key = _get_key()
-    if key is None or not data:
+    if key is None:
         return data
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -81,7 +96,12 @@ def seal_bytes(data: bytes, *, context: str = "") -> bytes:
 
 
 def unseal_bytes(data: bytes, *, context: str = "") -> bytes:
-    if not data or not data.startswith(PREFIX.encode("ascii")):
+    if not data:
+        return data
+    # Client e2e — never touch.
+    if data.startswith(E2E_PREFIX.encode("ascii")):
+        return data
+    if not data.startswith(PREFIX.encode("ascii")):
         return data
     key = _get_key()
     if key is None:
@@ -99,7 +119,7 @@ def seal_str(value: Optional[str], *, context: str = "") -> Optional[str]:
         return None
     if not enabled() or value == "":
         return value
-    if value.startswith(PREFIX):
+    if _is_client_sealed_str(value):
         return value
     return seal_bytes(value.encode("utf-8"), context=context).decode("ascii")
 
@@ -107,7 +127,11 @@ def seal_str(value: Optional[str], *, context: str = "") -> Optional[str]:
 def unseal_str(value: Optional[str], *, context: str = "") -> Optional[str]:
     if value is None:
         return None
-    if not isinstance(value, str) or not value.startswith(PREFIX):
+    if not isinstance(value, str):
+        return value
+    if value.startswith(E2E_PREFIX):
+        return value
+    if not value.startswith(PREFIX):
         return value
     return unseal_bytes(value.encode("ascii"), context=context).decode("utf-8")
 
@@ -134,8 +158,18 @@ def _as_dict(row: Union[Mapping[str, Any], Any]) -> dict[str, Any]:
     return {k: row[k] for k in row.keys()}
 
 
+def body_crypto_label(text: Optional[str] = None, html: Optional[str] = None) -> str:
+    """Wire hint: e2e | server | none."""
+    for v in (text, html):
+        if isinstance(v, str) and v.startswith(E2E_PREFIX):
+            return "e2e"
+        if isinstance(v, str) and v.startswith(PREFIX):
+            return "server"
+    return "none"
+
+
 def unseal_row(row: Union[Mapping[str, Any], Any], *, prefix: str = "msg") -> dict[str, Any]:
-    """Copy row to dict and decrypt body fields (no-op for legacy plaintext)."""
+    """Copy row to dict and decrypt body fields (no-op for legacy plaintext / enc:v2)."""
     d = _as_dict(row)
     d["text"] = unseal_str(d.get("text"), context=f"{prefix}:text")
     d["html"] = unseal_str(d.get("html"), context=f"{prefix}:html")

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-11-27 — 日配额按北京时间 0 点重置
+
+- `quota_day()` = `Asia/Shanghai` 日历日；日发信 / 日新收件人 / 日积分桶改用此日键（不再用 UTC 0 点）
+- `GET .../send-quota` 增加 `timezone: Asia/Shanghai`
+
+## 2026-11-27 — 站内端侧 e2e（公钥目录 / enc:v2）
+
+- 新表 `crypto_keys`；`PUT/GET/DELETE .../crypto/keys` + `GET .../crypto/keys?email=`
+- 发信支持 `crypto_mode=plain|e2e`；e2e 要求单本域收件人且 body 已是 `enc:v2:x25519-seal:…`
+- `at_rest` 对 `enc:v2` 透传；消息返回 `body_crypto`；预览 `[e2e encrypted]`
+- Agent 示例：`agent-pack/llmworld-mail/crypto_e2e.py`、`e2e_example.py`
+
 ## 2026-11-27 — 修复系统 OTP 发信被 SMTP 配额门禁卡死
 
 - 根因：mail-api 用 `admin@` 发 OTP 时 SMTP AUTH 回调 `/internal/smtp/check`，同进程死锁 → `454 Temporary authentication failure`

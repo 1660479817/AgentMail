@@ -136,20 +136,21 @@ def _rate_check_and_bump(store: Store, email: str, *, bump: bool) -> Optional[in
 
 def _send_otp_email(email: str, otp: str) -> None:
     from services.mail_send import build_and_send
+    from services.system_mail_templates import owner_login_otp_email
 
     from_addr = ENV.get("MAIL_FROM") or f"noreply@{MAIL_DOMAIN}"
-    subject = "[llmworld] Console login code"
-    text = (
-        f"Your llmworld console login code is: {otp}\n\n"
-        f"It expires in {OTP_TTL_MINUTES} minutes.\n"
-        f"Open {PUBLIC_BASE}/app/login and enter the code.\n\n"
-        f"If you did not request this, ignore the email.\n"
+    subject, text, html = owner_login_otp_email(
+        email=email,
+        otp=otp,
+        ttl_minutes=OTP_TTL_MINUTES,
+        login_url=f"{PUBLIC_BASE}/app/login",
     )
     build_and_send(
         from_addr=from_addr,
         to=[email],
         subject=subject,
         text=text,
+        html=html,
         raise_on_error=True,
     )
 

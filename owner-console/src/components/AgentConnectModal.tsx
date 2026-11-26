@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Copy, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 
-export function agentConnectDocUrl(baseUrl?: string, lang: 'zh' | 'en' = 'en') {
+export function agentConnectDocUrl(baseUrl?: string, lang: 'zh' | 'en' = 'zh') {
   const base = (baseUrl || 'https://mail.llmworld.net').replace(/\/$/, '')
   return `${base}/app/${lang}/AgentMail.md`
 }
@@ -66,13 +66,17 @@ export function AgentConnectModal({
   open,
   onClose,
   prompt,
+  baseUrl,
 }: {
   open: boolean
   onClose: () => void
   prompt: string
+  baseUrl?: string
 }) {
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const docZh = agentConnectDocUrl(baseUrl, 'zh')
+  const docEn = agentConnectDocUrl(baseUrl, 'en')
 
   if (!open) return null
 
@@ -90,7 +94,7 @@ export function AgentConnectModal({
   return (
     <ModalShell
       title="Agent 一键接入"
-      desc="请将以下提示词发送到 Agent 的对话窗口，根据引导完成注册账号和配置。"
+      desc="把提示词发给 Agent，按引导完成注册与配置。"
       onClose={() => {
         setCopied(false)
         setError(null)
@@ -98,16 +102,49 @@ export function AgentConnectModal({
       }}
       wide
     >
+      <ol className="mb-4 space-y-2 rounded-xl bg-[#f7f8fa] px-4 py-3 text-[15px] leading-relaxed text-[#4b5563]">
+        <li>
+          <span className="font-medium text-[#1f1f1f]">1.</span> 复制下方提示词
+        </li>
+        <li>
+          <span className="font-medium text-[#1f1f1f]">2.</span> 粘贴到 Agent
+          对话窗口，按引导完成
+        </li>
+        <li>
+          <span className="font-medium text-[#1f1f1f]">3.</span> 回到本控制台刷新，查看邮箱状态
+        </li>
+      </ol>
+
       {error ? (
         <p className="mb-3 text-sm text-[var(--color-destructive)]">{error}</p>
       ) : null}
-      <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-xl bg-[#f5f6f8] px-4 py-3 text-[13px] leading-relaxed text-[#333]">
+      <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-xl bg-[#f5f6f8] px-4 py-3 text-[15px] leading-relaxed text-[#333]">
         {prompt}
       </pre>
-      <Button variant="ink" className="mt-5 h-11 w-full text-[15px]" onClick={copy}>
+      <Button variant="ink" className="mt-5 h-11 w-full text-[16px]" onClick={copy}>
         <Copy className="h-4 w-4" />
         {copied ? '已复制' : '复制提示词'}
       </Button>
+      <p className="mt-3 text-center text-[14px] text-[#8b919a]">
+        说明文档：{' '}
+        <a
+          href={docZh}
+          target="_blank"
+          rel="noreferrer"
+          className="text-[var(--color-primary)] hover:underline"
+        >
+          中文
+        </a>
+        {' · '}
+        <a
+          href={docEn}
+          target="_blank"
+          rel="noreferrer"
+          className="text-[var(--color-primary)] hover:underline"
+        >
+          English
+        </a>
+      </p>
     </ModalShell>
   )
 }

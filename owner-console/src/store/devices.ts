@@ -1,3 +1,7 @@
+/**
+ * 本机信任设备 / 一键登录（本地 persist）。
+ * 登录页 UI 暂未启用；后端 device_token 与本 store 先保留，后续再接。
+ */
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
@@ -6,6 +10,9 @@ export type TrustedDevice = {
   device_token: string
   device_expires_at: string
 }
+
+/** 本机最多记住几个账号；超出时丢掉最旧的 */
+export const MAX_TRUSTED_DEVICES = 5
 
 type DevicesState = {
   devices: TrustedDevice[]
@@ -35,7 +42,10 @@ export const useDevicesStore = create<DevicesState>()(
         const rest = get().devices.filter(
           (d) => d.email.trim().toLowerCase() !== email,
         )
-        set({ devices: [next, ...rest].filter((d) => isActive(d)) })
+        const merged = [next, ...rest]
+          .filter((d) => isActive(d))
+          .slice(0, MAX_TRUSTED_DEVICES)
+        set({ devices: merged })
       },
       removeDevice: (email) => {
         const key = email.trim().toLowerCase()
@@ -51,11 +61,23 @@ export const useDevicesStore = create<DevicesState>()(
         })
       },
     }),
-    { name: 'llmworld-owner-devices' },
+    {
+      name: 'llmworld-owner-devices',
+      onRehydrateStorage: () => (state) => {
+        if (!state) return
+        const now = Date.now()
+        const trimmed = state.devices
+          .filter((d) => isActive(d, now))
+          .slice(0, MAX_TRUSTED_DEVICES)
+        if (trimmed.length !== state.devices.length) {
+          state.devices = trimmed
+        }
+      },
+    },
   ),
 )
 
 export function listActiveDevices(devices: TrustedDevice[]): TrustedDevice[] {
   const now = Date.now()
-  return devices.filter((d) => isActive(d, now))
+  return devices.filter((d) => isActive(d, now)).slice(0, MAX_TRUSTED_DEVICES)
 }

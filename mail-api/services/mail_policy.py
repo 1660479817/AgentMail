@@ -79,6 +79,27 @@ def validate_local_part(username: str) -> Optional[str]:
     return None
 
 
+# RFC 2606 / 6761 documentation & special-use names — not real mailboxes.
+RESERVED_EMAIL_DOMAINS = frozenset(
+    {
+        "example.com",
+        "example.org",
+        "example.net",
+        "localhost",
+        "test",
+        "invalid",
+        "local",
+    }
+)
+RESERVED_EMAIL_TLDS = frozenset({"example", "invalid", "localhost", "test", "local"})
+
+_RECIPIENT_ERROR_MESSAGES = {
+    "invalid_recipient": "邮箱格式不正确",
+    "reserved_email_domain": "不能使用保留/测试域名（如 example.com、.invalid）",
+    "email_domain_undeliverable": "该邮箱域名无法接收邮件，请检查是否拼写错误",
+}
+
+
 def normalize_recipient(addr: str) -> str:
     """Strip surrounding whitespace / optional angle brackets."""
     a = (addr or "").strip()
@@ -87,10 +108,28 @@ def normalize_recipient(addr: str) -> str:
     return a
 
 
-def validate_recipient(addr: str) -> Optional[str]:
+def is_reserved_email_domain(domain: str) -> bool:
+    """True for RFC special-use / documentation domains."""
+    d = (domain or "").lower().strip().strip(".")
+    if not d:
+        return True
+    if d in RESERVED_EMAIL_DOMAINS:
+        return True
+    tld = d.rsplit(".", 1)[-1]
+    return tld in RESERVED_EMAIL_TLDS
+
+
+def validate_recipient(
+    addr: str,
+    *,
+    check_deliverability: bool = False,
+) -> Optional[str]:
     """Return error code or None if address is acceptable for outbound SMTP.
 
-    Rejects spaces/CRLF, missing '@', and domains without a dot (e.g. a@b).
+    Levels (common SaaS practice):
+    1. Syntax — always
+    2. Reserved / special-use domains (RFC 2606/6761) — always
+    3. MX / deliverability — optional (signup, contacts, send)
     """
     a = normalize_recipient(addr)
     if not a:
@@ -107,23 +146,61 @@ def validate_recipient(addr: str) -> Optional[str]:
         return "invalid_recipient"
     if ".." in domain or ".." in local:
         return "invalid_recipient"
+    if is_reserved_email_domain(domain):
+        return "reserved_email_domain"
+
+    if check_deliverability:
+        try:
+            from email_validator import (
+                EmailSyntaxError,
+                EmailUndeliverableError,
+                validate_email,
+            )
+
+            validate_email(a, check_deliverability=True)
+        except EmailUndeliverableError:
+            return "email_domain_undeliverable"
+        except EmailSyntaxError:
+            return "invalid_recipient"
     return None
 
 
-def validate_recipients(addrs: list[str], *, path: str = "to") -> Optional[tuple[str, str, list[dict[str, str]]]]:
+def recipient_error_message(code: str, raw: str = "") -> str:
+    base = _RECIPIENT_ERROR_MESSAGES.get(code, "邮箱地址无效")
+    if raw:
+        return f"{base}: {raw}"
+    return base
+
+
+def validate_recipients(
+    addrs: list[str],
+    *,
+    path: str = "to",
+    check_deliverability: bool = False,
+) -> Optional[tuple[str, str, list[dict[str, str]]]]:
     """Return (code, message, errors[]) or None."""
     errors: list[dict[str, str]] = []
     for i, raw in enumerate(addrs):
-        code = validate_recipient(raw if isinstance(raw, str) else str(raw or ""))
+        value = raw if isinstance(raw, str) else str(raw or "")
+        code = validate_recipient(value, check_deliverability=check_deliverability)
         if code:
-            errors.append({"path": f"{path}[{i}]", "code": code, "message": f"invalid recipient: {raw!r}"})
+            errors.append(
+                {
+                    "path": f"{path}[{i}]",
+                    "code": code,
+                    "message": recipient_error_message(code, value),
+                }
+            )
     if not errors:
         return None
-    return (
-        "validation_error",
-        f"{len(errors)} invalid recipient address(es)",
-        errors,
-    )
+    # Prefer the first concrete code when all share one; else generic validation_error.
+    codes = {e["code"] for e in errors}
+    top = next(iter(codes)) if len(codes) == 1 else "validation_error"
+    if len(errors) == 1:
+        msg = errors[0]["message"]
+    else:
+        msg = f"{len(errors)} 个收件人地址无效"
+    return (top, msg, errors)
 
 
 def attachment_size(att: dict[str, Any]) -> int:

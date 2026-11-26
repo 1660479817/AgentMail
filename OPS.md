@@ -134,8 +134,12 @@ Mailu：`LLMWORLD_AUTH_URL=http://192.168.3.22:8091/internal/auth/imap`（局域
 2. **读过滤**：超过 `message_retention_days`（7）的消息/线程 API 不可见。  
 3. **日清硬删**：NAS cron `20 4 * * * /opt/llmworld-ops/cleanup-retention.sh` + mail-api 进程内每日兜底。
 
-**落盘加密：** `AT_REST_KEY` 已在 NAS `/opt/mail-api/.env` 配置；服务端 AES-GCM，正文/附件密文落盘，进程持钥可解密。主题/预览/地址仍明文。  
+**日配额时区：** 日发信 / 日新收件人 / 日积分桶键为 `Asia/Shanghai` 日历日，**北京时间 0 点**重置（`timeutil.quota_day`）。
+
+**落盘加密（plain / `enc:v1`）：** `AT_REST_KEY` 已在 NAS `/opt/mail-api/.env` 配置；服务端 AES-GCM，正文/附件密文落盘，进程持钥可解密。主题/预览/地址仍明文。  
 密钥备份（权限 600，勿进仓库）：NAS `/opt/mail-api/.at_rest_key.backup`、`/home/perfxlab/llmworld-secrets/mail-api-AT_REST_KEY.txt`；开发机 `Perfxlab/.secrets/mail-api-AT_REST_KEY.txt`。丢密钥则密文不可恢复。
+
+**端侧 e2e（`enc:v2`）：** 表 `crypto_keys` 只存公钥；私钥在 Agent 本机（如 `~/.llmworld/keys/`）。服务端对 `enc:v2:` 透传，**不要**用 `AT_REST_KEY` 去解。控制台只能看到「e2e 密文」提示，不能预览正文。
 
 改档：`PATCH /v0/extensions/llmworld/ops/organizations/{id}/plan`（见 [API.md](./API.md) §2）；模板见 `services/plans.py`。
 

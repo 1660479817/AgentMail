@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Navigate } from 'react-router-dom'
 import { motion } from 'motion/react'
-import { ArrowRight, X } from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
 import {
   AgentConnectModal,
   agentConnectPrompt,
@@ -9,36 +9,19 @@ import {
 import { LoginEarthScene } from '@/components/LoginEarthScene'
 import { ownerApi } from '@/lib/api'
 import { useAuthStore } from '@/store/auth'
-import {
-  listActiveDevices,
-  useDevicesStore,
-  type TrustedDevice,
-} from '@/store/devices'
 
 const fieldClass =
-  'box-border h-12 w-full rounded-xl border border-white/10 bg-black/25 px-3 text-[15px] leading-none text-white outline-none placeholder:text-white/25 focus:border-[#1A73E8] focus:ring-0'
-
-function maskEmail(email: string) {
-  const [local, domain] = email.split('@')
-  if (!domain) return email
-  if (local.length <= 2) return `${local[0] || '*'}***@${domain}`
-  return `${local.slice(0, 2)}***@${domain}`
-}
+  'box-border h-12 w-full rounded-xl border border-white/10 bg-black/25 px-3 text-[16px] leading-none text-white outline-none placeholder:text-white/25 focus:border-[#1A73E8] focus:ring-0'
 
 export function LoginPage() {
   const token = useAuthStore((s) => s.token)
   const setSession = useAuthStore((s) => s.setSession)
-  const devices = useDevicesStore((s) => s.devices)
-  const rememberDevice = useDevicesStore((s) => s.rememberDevice)
-  const removeByToken = useDevicesStore((s) => s.removeByToken)
-  const activeDevices = useMemo(() => listActiveDevices(devices), [devices])
 
   const [email, setEmail] = useState('')
   const [otp, setOtp] = useState('')
   const [codeSent, setCodeSent] = useState(false)
   const [sending, setSending] = useState(false)
   const [verifying, setVerifying] = useState(false)
-  const [quickEmail, setQuickEmail] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [info, setInfo] = useState<string | null>(null)
   const [cooldown, setCooldown] = useState(0)
@@ -51,22 +34,6 @@ export function LoginPage() {
   }, [cooldown])
 
   if (token) return <Navigate to="/" replace />
-
-  function applyLogin(res: {
-    owner_session: string
-    email: string
-    device_token?: string
-    device_expires_at?: string
-  }) {
-    if (res.device_token && res.device_expires_at) {
-      rememberDevice({
-        email: res.email,
-        device_token: res.device_token,
-        device_expires_at: res.device_expires_at,
-      })
-    }
-    setSession(res.owner_session, res.email)
-  }
 
   async function requestCode() {
     setError(null)
@@ -125,39 +92,12 @@ export function LoginPage() {
     setVerifying(true)
     try {
       const res = await ownerApi.verifyOtp(addr, otp.trim())
-      applyLogin(res)
+      setSession(res.owner_session, res.email)
     } catch (err) {
       setError(err instanceof Error ? err.message : '验证失败')
     } finally {
       setVerifying(false)
     }
-  }
-
-  async function quickLogin(device: TrustedDevice) {
-    setError(null)
-    setInfo(null)
-    setQuickEmail(device.email)
-    try {
-      const res = await ownerApi.loginDevice(device.device_token)
-      applyLogin(res)
-    } catch (err) {
-      removeByToken(device.device_token)
-      const payload = (err as { payload?: { message?: string } }).payload
-      setError(payload?.message || '此设备绑定已失效，请重新用验证码登录')
-    } finally {
-      setQuickEmail(null)
-    }
-  }
-
-  async function forgetDevice(device: TrustedDevice) {
-    setError(null)
-    try {
-      await ownerApi.revokeDevice(device.device_token)
-    } catch {
-      /* local remove anyway */
-    }
-    removeByToken(device.device_token)
-    setInfo('已移除此设备绑定')
   }
 
   const codeBtnLabel = sending
@@ -192,7 +132,7 @@ export function LoginPage() {
             <h1 className="text-[1.85rem] font-semibold leading-snug tracking-tight text-white md:text-[2.15rem] lg:text-[2.35rem]">
               给 Agent 的专属邮箱
             </h1>
-            <p className="mt-3 text-base tracking-wide text-white/50 md:text-[17px]">
+            <p className="mt-3 text-base tracking-wide text-white/50 md:text-[18px]">
               Mailboxes built for agents.
             </p>
           </motion.div>
@@ -206,59 +146,10 @@ export function LoginPage() {
             <div className="w-full max-w-[440px] rounded-2xl border border-white/[0.12] bg-[#12151c]/88 p-8 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.7)] backdrop-blur-xl md:p-10">
               <div className="mb-7">
                 <h2 className="text-2xl font-semibold tracking-tight text-white/95">登录</h2>
-                <p className="mt-2 text-[15px] leading-relaxed text-white/45">
-                  {activeDevices.length > 0
-                    ? '可一键登录已绑定本机的账号，或使用验证码'
-                    : '使用绑定的外部邮箱接收一次性验证码'}
+                <p className="mt-2 text-[16px] leading-relaxed text-white/45">
+                  使用绑定的外部邮箱接收一次性验证码
                 </p>
               </div>
-
-              {activeDevices.length > 0 ? (
-                <div className="mb-6 space-y-2">
-                  <p className="text-[12px] text-white/40">本机已绑定</p>
-                  {activeDevices.map((device) => {
-                    const busy = quickEmail === device.email
-                    return (
-                      <div
-                        key={device.device_token}
-                        className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/20 p-1.5 pl-3"
-                      >
-                        <button
-                          type="button"
-                          disabled={!!quickEmail}
-                          onClick={() => quickLogin(device)}
-                          className="min-w-0 flex-1 truncate text-left text-[14px] font-medium text-white/90 transition-colors hover:text-white disabled:opacity-50"
-                        >
-                          {busy ? '登录中…' : maskEmail(device.email)}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!!quickEmail}
-                          onClick={() => quickLogin(device)}
-                          className="shrink-0 rounded-lg bg-[#1A73E8] px-3 py-2 text-[12px] font-medium text-white transition-colors hover:bg-[#1557b0] disabled:opacity-45"
-                        >
-                          {busy ? '…' : '登录'}
-                        </button>
-                        <button
-                          type="button"
-                          title="忘记此设备"
-                          disabled={!!quickEmail}
-                          onClick={() => forgetDevice(device)}
-                          className="shrink-0 rounded-lg p-2 text-white/35 transition-colors hover:bg-white/10 hover:text-white/70 disabled:opacity-45"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    )
-                  })}
-                  <div className="relative py-3">
-                    <div className="absolute inset-x-0 top-1/2 border-t border-white/[0.08]" />
-                    <span className="relative mx-auto block w-fit bg-[#12151c] px-3 text-[11px] text-white/30">
-                      或使用验证码
-                    </span>
-                  </div>
-                </div>
-              ) : null}
 
               <form className="space-y-5" onSubmit={verify}>
                 <div className="space-y-2">
@@ -301,7 +192,7 @@ export function LoginPage() {
                       type="button"
                       disabled={sending || cooldown > 0}
                       onClick={requestCode}
-                      className="box-border h-12 w-full rounded-xl border border-white/15 bg-white/[0.06] px-2 text-[13px] font-medium leading-none text-white/80 transition-colors hover:bg-white/[0.1] hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
+                      className="box-border h-12 w-full rounded-xl border border-white/15 bg-white/[0.06] px-2 text-[15px] font-medium leading-none text-white/80 transition-colors hover:bg-white/[0.1] hover:text-white disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       {codeBtnLabel}
                     </button>
@@ -310,33 +201,29 @@ export function LoginPage() {
 
                 <div className="h-5 overflow-hidden" aria-live="polite">
                   {error ? (
-                    <p className="truncate text-[13px] leading-5 text-[#f87171]">{error}</p>
+                    <p className="truncate text-[15px] leading-5 text-[#f87171]">{error}</p>
                   ) : info ? (
-                    <p className="truncate text-[13px] leading-5 text-white/40">{info}</p>
+                    <p className="truncate text-[15px] leading-5 text-white/40">{info}</p>
                   ) : null}
                 </div>
 
                 <button
                   type="submit"
                   disabled={verifying || otp.length !== 6}
-                  className="box-border h-12 w-full rounded-xl bg-[#1A73E8] text-[15px] font-medium leading-none text-white transition-colors hover:bg-[#1557b0] disabled:cursor-not-allowed disabled:opacity-45"
+                  className="box-border h-12 w-full rounded-xl bg-[#1A73E8] text-[16px] font-medium leading-none text-white transition-colors hover:bg-[#1557b0] disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   {verifying ? '登录中…' : '登录'}
                 </button>
               </form>
 
-              <p className="mt-6 text-center text-[11px] leading-relaxed text-white/25">
-                验证码登录成功后将自动绑定本机；退出不会清除绑定
-              </p>
-
-              <div className="mt-5 border-t border-white/[0.08] pt-5">
-                <p className="mb-3 text-center text-[12px] text-white/35">
+              <div className="mt-8 border-t border-white/[0.08] pt-5">
+                <p className="mb-3 text-center text-[14px] text-white/35">
                   还没有绑定邮箱？
                 </p>
                 <button
                   type="button"
                   onClick={() => setConnectOpen(true)}
-                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/[0.08] text-[14px] font-medium text-white/85 transition-colors hover:border-white/30 hover:bg-white/[0.12] hover:text-white"
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/[0.08] text-[16px] font-medium text-white/85 transition-colors hover:border-white/30 hover:bg-white/[0.12] hover:text-white"
                 >
                   Agent 一键接入
                   <ArrowRight className="h-4 w-4 opacity-70" />

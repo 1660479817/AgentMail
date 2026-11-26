@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { motion } from 'motion/react'
 import { AvatarCropDialog } from '@/components/AvatarCropDialog'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { InlineError, PageSkeleton } from '@/components/EmptyState'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -10,6 +12,7 @@ import {
   assertAvatarSourceFile,
   notifyOwnerProfileChanged,
 } from '@/lib/avatar'
+import { humanizeError } from '@/lib/errors'
 import { useAuthStore } from '@/store/auth'
 
 type NextUpgrade = {
@@ -83,6 +86,9 @@ export function AccountPage() {
   const [avatarBusy, setAvatarBusy] = useState(false)
   const [avatarSrc, setAvatarSrc] = useState<string | null>(null)
   const [cropFile, setCropFile] = useState<File | null>(null)
+  const [upgradeOpen, setUpgradeOpen] = useState(false)
+  const [removeAvatarOpen, setRemoveAvatarOpen] = useState(false)
+  const [showAdvanced, setShowAdvanced] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
   const [nickname, setNickname] = useState('')
@@ -129,7 +135,7 @@ export function AccountPage() {
 
   useEffect(() => {
     if (!token) return
-    load().catch((err) => setError(err instanceof Error ? err.message : '加载失败'))
+    load().catch((err) => setError(humanizeError(err, '加载失败')))
     return () => {
       setAvatarSrc((prev) => {
         if (prev) URL.revokeObjectURL(prev)
@@ -139,10 +145,18 @@ export function AccountPage() {
   }, [token, load])
 
   if (error && !data) {
-    return <p className="text-sm text-[var(--color-destructive)]">{error}</p>
+    return (
+      <InlineError
+        message={error}
+        onRetry={() => {
+          setError(null)
+          load().catch((err) => setError(humanizeError(err, '加载失败')))
+        }}
+      />
+    )
   }
   if (!data) {
-    return <p className="text-sm text-[var(--color-muted-foreground)]">加载中…</p>
+    return <PageSkeleton rows={2} />
   }
 
   const s = data.settings
@@ -152,8 +166,8 @@ export function AccountPage() {
   const earnedToday = Boolean(data.points_meta?.earned_today)
   const displayNick = nickname.trim() || data.email
 
-  async function onUpgrade() {
-    if (!token || !next) {
+  function requestUpgrade() {
+    if (!next) {
       setNotice(
         plan === 'business' || plan === 'custom'
           ? '当前已是最高自助档或定制档。如需调整限额请联系运营。'
@@ -167,13 +181,11 @@ export function AccountPage() {
       )
       return
     }
-    if (
-      !confirm(
-        `确认花费 ${next.cost} 积分升级到 ${planLabel(next.to)}？\n当前积分 ${points} → ${points - next.cost}`,
-      )
-    ) {
-      return
-    }
+    setUpgradeOpen(true)
+  }
+
+  async function onUpgrade() {
+    if (!token || !next) return
     setBusy(true)
     setError(null)
     setNotice(null)
@@ -184,10 +196,10 @@ export function AccountPage() {
         { method: 'POST', body: JSON.stringify({ target_plan: next.to }) },
       )
       setNotice(res.message || `已升级到 ${planLabel(res.plan || next.to)}`)
+      setUpgradeOpen(false)
       await load()
     } catch (err) {
-      const payload = (err as { payload?: { message?: string } }).payload
-      setError(payload?.message || (err instanceof Error ? err.message : '升级失败'))
+      setError(humanizeError(err, '升级失败'))
     } finally {
       setBusy(false)
     }
@@ -259,7 +271,6 @@ export function AccountPage() {
 
   async function removeAvatar() {
     if (!token || !data?.has_avatar) return
-    if (!confirm('确定移除头像？')) return
     setAvatarBusy(true)
     setError(null)
     try {
@@ -267,11 +278,11 @@ export function AccountPage() {
         method: 'DELETE',
       })
       setNotice('头像已移除')
+      setRemoveAvatarOpen(false)
       await load()
       notifyOwnerProfileChanged()
     } catch (err) {
-      const payload = (err as { payload?: { message?: string } }).payload
-      setError(payload?.message || (err instanceof Error ? err.message : '移除失败'))
+      setError(humanizeError(err, '移除失败'))
     } finally {
       setAvatarBusy(false)
     }
@@ -310,9 +321,12 @@ export function AccountPage() {
     },
   ]
 
+  const atTopPlan = !next && (plan === 'business' || plan === 'custom')
   const upgradeLabel = next
     ? `升至 ${planLabel(next.to)}（${next.cost} 积分）`
-    : '提升档位'
+    : atTopPlan
+      ? '已是最高档'
+      : '提升档位'
 
   const inboxPct =
     s.max_inboxes > 0
@@ -327,7 +341,7 @@ export function AccountPage() {
         className="flex flex-wrap items-end justify-between gap-3"
       >
         <div>
-          <h1 className="text-[22px] font-semibold tracking-tight text-[#1f1f1f]">账号</h1>
+          <h1 className="text-[24px] font-semibold tracking-tight text-[#1f1f1f]">账号</h1>
           <p className="mt-1 text-sm text-[#8b919a]">左侧改资料，右侧看档位与积分</p>
         </div>
       </motion.div>
@@ -374,14 +388,14 @@ export function AccountPage() {
                   {(displayNick || 'U').slice(0, 1).toUpperCase()}
                 </div>
               )}
-              <span className="absolute inset-x-0 bottom-0 bg-black/55 py-0.5 text-center text-[10px] text-white opacity-0 transition group-hover:opacity-100">
+              <span className="absolute inset-x-0 bottom-0 bg-black/55 py-0.5 text-center text-[12px] text-white opacity-0 transition group-hover:opacity-100">
                 {avatarBusy ? '…' : '更换'}
               </span>
             </button>
             <div className="min-w-0 flex-1 pt-0.5">
-              <h2 className="text-[15px] font-semibold text-[#1f1f1f]">个人资料</h2>
-              <p className="mt-0.5 truncate text-[12px] text-[#8b919a]">{data.email}</p>
-              <div className="mt-2 flex flex-wrap gap-3 text-[12px]">
+              <h2 className="text-[16px] font-semibold text-[#1f1f1f]">个人资料</h2>
+              <p className="mt-0.5 truncate text-[14px] text-[#8b919a]">{data.email}</p>
+              <div className="mt-2 flex flex-wrap gap-3 text-[14px]">
                 <button
                   type="button"
                   disabled={avatarBusy}
@@ -394,7 +408,7 @@ export function AccountPage() {
                   <button
                     type="button"
                     disabled={avatarBusy}
-                    onClick={removeAvatar}
+                    onClick={() => setRemoveAvatarOpen(true)}
                     className="text-[#8b919a] hover:text-[var(--color-destructive)]"
                   >
                     移除
@@ -406,7 +420,7 @@ export function AccountPage() {
 
           <div className="mt-5 space-y-3.5">
             <div>
-              <Label htmlFor="nickname" className="text-[12px] text-[#6b7280]">
+              <Label htmlFor="nickname" className="text-[14px] text-[#6b7280]">
                 昵称
               </Label>
               <Input
@@ -417,11 +431,11 @@ export function AccountPage() {
                 placeholder={data.email}
                 onChange={(e) => setNickname(e.target.value)}
               />
-              <p className="mt-1 text-[11px] text-[#a0a6b0]">默认等于绑定邮箱</p>
+              <p className="mt-1 text-[13px] text-[#a0a6b0]">默认等于绑定邮箱</p>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <Label htmlFor="phone" className="text-[12px] text-[#6b7280]">
+                <Label htmlFor="phone" className="text-[14px] text-[#6b7280]">
                   手机号
                 </Label>
                 <Input
@@ -434,7 +448,7 @@ export function AccountPage() {
                 />
               </div>
               <div>
-                <Label htmlFor="company" className="text-[12px] text-[#6b7280]">
+                <Label htmlFor="company" className="text-[14px] text-[#6b7280]">
                   公司
                 </Label>
                 <Input
@@ -448,7 +462,7 @@ export function AccountPage() {
               </div>
             </div>
             <div>
-              <Label htmlFor="address" className="text-[12px] text-[#6b7280]">
+              <Label htmlFor="address" className="text-[14px] text-[#6b7280]">
                 地址
               </Label>
               <Input
@@ -463,29 +477,39 @@ export function AccountPage() {
           </div>
 
           <div className="mt-5 flex items-center justify-between gap-3 border-t border-[#f0f1f3] pt-4">
-            <p className="truncate font-mono text-[10px] text-[#b0b5bd]">
-              {data.organization_id}
-            </p>
+            <button
+              type="button"
+              className="text-[13px] text-[#b0b5bd] hover:text-[#8b919a]"
+              onClick={() => setShowAdvanced((v) => !v)}
+            >
+              {showAdvanced ? '收起高级信息' : '高级信息'}
+            </button>
             <Button variant="ink" size="sm" onClick={saveProfile} disabled={busy}>
               {busy ? '保存中…' : '保存资料'}
             </Button>
           </div>
+          {showAdvanced ? (
+            <p className="mt-2 truncate font-mono text-[12px] text-[#b0b5bd]">
+              组织 ID：{data.organization_id}
+            </p>
+          ) : null}
         </section>
 
         {/* Right: plan / points — fills the other half */}
         <section className="rounded-2xl border border-[#e8eaed] bg-white p-5 md:p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h2 className="text-[15px] font-semibold text-[#1f1f1f]">档位与积分</h2>
-              <p className="mt-0.5 text-[12px] text-[#8b919a]">
+              <h2 className="text-[16px] font-semibold text-[#1f1f1f]">档位与积分</h2>
+              <p className="mt-0.5 text-[14px] text-[#8b919a]">
                 {planLabel(plan)} · 档位 {planTier(plan)}
               </p>
             </div>
             <Button
               variant="ink"
               size="sm"
-              onClick={onUpgrade}
+              onClick={requestUpgrade}
               disabled={busy || !next}
+              title={!next ? upgradeLabel : undefined}
             >
               {busy ? '升级中…' : upgradeLabel}
             </Button>
@@ -493,16 +517,16 @@ export function AccountPage() {
 
           <div className="mt-5 grid grid-cols-2 gap-3">
             <div className="rounded-xl bg-[#f7f8fa] px-4 py-3">
-              <div className="text-[11px] text-[#8b919a]">积分</div>
+              <div className="text-[13px] text-[#8b919a]">积分</div>
               <div className="mt-1 text-2xl font-semibold tabular-nums tracking-tight text-[#1f1f1f]">
                 {points}
               </div>
-              <p className="mt-1 text-[11px] text-[#a0a6b0]">
+              <p className="mt-1 text-[13px] text-[#a0a6b0]">
                 {earnedToday ? '今日已积 1 分' : '今日发信可 +1'}
               </p>
             </div>
             <div className="rounded-xl bg-[#f7f8fa] px-4 py-3">
-              <div className="mb-1 flex justify-between text-[11px] text-[#8b919a]">
+              <div className="mb-1 flex justify-between text-[13px] text-[#8b919a]">
                 <span>邮箱占用</span>
                 <span className="tabular-nums text-[#1f1f1f]">
                   {data.inbox_count}/{s.max_inboxes}
@@ -514,7 +538,7 @@ export function AccountPage() {
                   style={{ width: `${inboxPct}%` }}
                 />
               </div>
-              <p className="mt-2 text-[11px] text-[#a0a6b0]">@{data.mail_domain}</p>
+              <p className="mt-2 text-[13px] text-[#a0a6b0]">@{data.mail_domain}</p>
             </div>
           </div>
 
@@ -525,17 +549,17 @@ export function AccountPage() {
                 className="flex items-baseline justify-between gap-3 px-4 py-2.5"
               >
                 <div className="min-w-0">
-                  <span className="text-[13px] text-[#1f1f1f]">{item.label}</span>
-                  <span className="ml-2 text-[11px] text-[#b0b5bd]">{item.hint}</span>
+                  <span className="text-[15px] text-[#1f1f1f]">{item.label}</span>
+                  <span className="ml-2 text-[13px] text-[#b0b5bd]">{item.hint}</span>
                 </div>
-                <span className="shrink-0 text-[14px] font-semibold tabular-nums text-[#1f1f1f]">
+                <span className="shrink-0 text-[16px] font-semibold tabular-nums text-[#1f1f1f]">
                   {item.value}
                 </span>
               </li>
             ))}
           </ul>
 
-          <p className="mt-4 text-[11px] leading-relaxed text-[#8b919a]">
+          <p className="mt-4 text-[13px] leading-relaxed text-[#8b919a]">
             积分初始 0；每天成功发信积 1 分。Free→Pro 需 1 分，Pro→Business 需 7 分。日发送 /
             存储可在邮箱管理中分配。
           </p>
@@ -551,6 +575,30 @@ export function AccountPage() {
           if (fileRef.current) fileRef.current.value = ''
         }}
         onConfirm={uploadCroppedAvatar}
+      />
+
+      <ConfirmDialog
+        open={upgradeOpen && Boolean(next)}
+        busy={busy}
+        title="确认升级"
+        description={
+          next
+            ? `确认花费 ${next.cost} 积分升级到 ${planLabel(next.to)}？\n当前积分 ${points} → ${points - next.cost}`
+            : ''
+        }
+        confirmLabel="确认升级"
+        onClose={() => setUpgradeOpen(false)}
+        onConfirm={() => void onUpgrade()}
+      />
+      <ConfirmDialog
+        open={removeAvatarOpen}
+        destructive
+        busy={avatarBusy}
+        title="移除头像"
+        description="确定移除当前头像？侧栏将改回字母占位。"
+        confirmLabel="移除"
+        onClose={() => setRemoveAvatarOpen(false)}
+        onConfirm={() => void removeAvatar()}
       />
     </div>
   )

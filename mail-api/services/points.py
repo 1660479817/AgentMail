@@ -2,7 +2,7 @@
 
 Rules (product):
 - Start at 0
-- First successful outbound send each UTC day → +1 point (account-level)
+- First successful outbound send each Beijing (Asia/Shanghai) day → +1 point (account-level)
 - free → pro costs 1; pro → business costs 7
 """
 
@@ -14,7 +14,7 @@ from db import Store
 from errors import raise_error
 from services.inbox_quota import org_quota_bucket
 from services.plans import VALID_PLANS, plan_limits
-from timeutil import utc_day, utc_now
+from timeutil import quota_day, utc_now
 
 # One-step self-serve upgrades only.
 UPGRADE_COSTS: dict[tuple[str, str], int] = {
@@ -47,7 +47,7 @@ def points_public(store: Store, user_id: str) -> dict[str, Any]:
     points = int(row["points"] or 0) if row else 0
     plan = (row["plan"] if row else "free") or "free"
     nxt = next_upgrade(plan)
-    day = utc_day()
+    day = quota_day()
     bucket = org_quota_bucket(user_id)
     with store.conn() as c:
         earned = c.execute(
@@ -58,17 +58,17 @@ def points_public(store: Store, user_id: str) -> dict[str, Any]:
     return {
         "points": points,
         "earned_today": earned_today,
-        "earn_rule": "Send one email to earn 1 point (once per UTC day).",
+        "earn_rule": "Send one email to earn 1 point (once per Beijing day, Asia/Shanghai).",
         "upgrade_costs": {"pro": 1, "business": 7},
         "next_upgrade": nxt,
     }
 
 
 def award_daily_send_point(store: Store, user_id: str) -> bool:
-    """Award +1 on the first successful send of the UTC day. Returns True if awarded."""
+    """Award +1 on first successful send of the Beijing day. Returns True if awarded."""
     if not user_id:
         return False
-    day = utc_day()
+    day = quota_day()
     bucket = org_quota_bucket(user_id)
     now = utc_now()
     with store.conn() as c:

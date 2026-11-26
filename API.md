@@ -478,7 +478,7 @@ POST /v0/agent/sign-up → POST /v0/agent/human → POST /v0/agent/verify {otp_c
 | `business` | 10 | 500 | 200 | 20 GiB | 7 天 |
 | `custom` | ops 手工改 `user_settings`；`plan` 标记为 custom | | | | |
 
-日发送 / 存储写入 `user_settings` 为总额，再分配到 `inboxes.daily_send_limit` / `inboxes.storage_quota_bytes`（总和 ≤ 总额；新建默认 50/天 + 1 GiB）。日新收件人按主账号桶 `__user__:{user_id}` 统一计数。
+日发送 / 存储写入 `user_settings` 为总额，再分配到 `inboxes.daily_send_limit` / `inboxes.storage_quota_bytes`（总和 ≤ 总额；新建默认 50/天 + 1 GiB）。日新收件人按主账号桶 `__user__:{user_id}` 统一计数。日配额 / 日积分按 **北京时间（Asia/Shanghai）0 点** 换日，不是 UTC。
 
 其它策略（`services/mail_policy.py`）：发信 ≤50 收件人；附件 ≤10 个 / 单文件 ≤10MB / 合计 ≤25MB；禁可执行后缀；冷启动须单收件人 + `List-Unsubscribe`；入站 SPF/DKIM/DMARC fail 剥正文只发 `message.security.review`。
 
@@ -486,7 +486,8 @@ POST /v0/agent/sign-up → POST /v0/agent/human → POST /v0/agent/verify {otp_c
 
 - 超配额写入前腾位（删最旧、保最新）。  
 - 超保留天数：读路径不可见；日清硬删。  
-- 落盘加密：正文与附件 AES-GCM（服务端持钥）；主题/预览/地址明文。见 [DATABASE.md](./DATABASE.md)、[OPS.md](./OPS.md)。
+- **非加密通道（plain）**：HTTPS + 可选服务端落盘 `enc:v1`（AES-GCM，`AT_REST_KEY`）；主题/预览/地址明文。  
+- **加密通道（e2e）**：端侧封 `enc:v2:x25519-seal:<kid>:<blob>`；服务端透传；`POST .../messages/send` 带 `crypto_mode=e2e`（单收件人、本域、body 必须已是密文）。消息响应含 `body_crypto`: `e2e` \| `server` \| `none`。见 [DATABASE.md](./DATABASE.md)、Agent 示例 `agent-pack/llmworld-mail/crypto_e2e.py`。
 
 ### 2.2 扩展路由
 
@@ -495,6 +496,10 @@ POST /v0/agent/sign-up → POST /v0/agent/human → POST /v0/agent/verify {otp_c
 | `GET` | `/v0/extensions/llmworld/send-quota` | 发送配额（按 inbox） |
 | `GET` | `/v0/extensions/llmworld/reserved-local-parts` | 保留本地部分 |
 | `GET` | `/v0/extensions/llmworld/retired-addresses` | 已注销地址 |
+| `PUT` | `/v0/extensions/llmworld/inboxes/{inbox_id}/crypto/keys` | 上传/轮换 inbox X25519 公钥（私钥留端侧） |
+| `GET` | `/v0/extensions/llmworld/inboxes/{inbox_id}/crypto/keys` | 列出本箱公钥（含已吊销） |
+| `GET` | `/v0/extensions/llmworld/crypto/keys?email=` | 查收件人当前有效公钥（发信前） |
+| `DELETE` | `/v0/extensions/llmworld/inboxes/{inbox_id}/crypto/keys/{kid}` | 吊销公钥 |
 | `POST` | `/v0/extensions/llmworld/inboxes/{inbox_id}/ingest` | 开发用入站模拟 |
 | `GET` | `/v0/extensions/llmworld/ops/health` | 运营台健康（`mode=v0-store`） |
 | `GET` | `/v0/extensions/llmworld/ops/stats/overview` | 总览：org / inbox / message(今日) / api_key 计数 |

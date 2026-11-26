@@ -34,9 +34,19 @@ export async function apiFetch<T>(
   const res = await fetch(path, { ...init, headers })
   const data = (await parseJson(res)) as T & ApiError
   if (!res.ok) {
-    const err = new Error(data.message || data.error || `HTTP ${res.status}`)
+    const message = data.message || data.error || `HTTP ${res.status}`
+    const err = new Error(message)
     ;(err as Error & { status: number; payload: unknown }).status = res.status
     ;(err as Error & { status: number; payload: unknown }).payload = data
+    const lower = String(message).toLowerCase()
+    if (
+      res.status === 401 ||
+      lower.includes('invalid owner session') ||
+      data.code === 'unauthorized' ||
+      data.code === 'invalid_session'
+    ) {
+      window.dispatchEvent(new Event('owner-session-expired'))
+    }
     throw err
   }
   return data

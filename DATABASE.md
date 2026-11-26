@@ -48,7 +48,7 @@ OTP：24h 有效、最多 10 次错误尝试；同邮箱未过期则重发同一
 | 项 | 说明 |
 |----|------|
 | 引擎 | SQLite |
-| 现行表数 | **21**（users, user_settings, workspaces, user_links, inboxes, api_keys, threads, messages, drafts, webhooks, webhook_events, list_entries, quota_state, retired_addresses, pending_deletes, credential_claims, provision_rate, owner_otp, owner_otp_rate, owner_sessions, owner_devices） |
+| 现行表数 | **22**（users, user_settings, workspaces, user_links, inboxes, api_keys, threads, messages, drafts, webhooks, webhook_events, list_entries, quota_state, retired_addresses, pending_deletes, credential_claims, provision_rate, owner_otp, owner_otp_rate, owner_sessions, owner_devices, crypto_keys） |
 | 主表链 | `users` → `workspaces` → `inboxes` → `messages`（+ `threads`） |
 
 ```
@@ -60,6 +60,7 @@ users  ← Agent 主体 / 真人绑定（email）
   ├── owner_sessions / owner_devices / owner_otp / owner_otp_rate  ← 主人控制台登录
   ├── retired_addresses（平台级）
   └── inboxes  ← 已注册的 AgentMail 邮箱（域 = 配置 MAIL_DOMAIN，如 llmworld.net）
+        ├── crypto_keys      ← 端侧 e2e 公钥目录（私钥不上服务器）
         ├── threads / messages / drafts
         ├── quota_state
         ├── list_entries（出站 block 等）
@@ -118,11 +119,17 @@ users  ← Agent 主体 / 真人绑定（email）
 - 读 API：超过 `message_retention_days`（7）的消息不可见
 - 硬删：日清 cron `ops/cleanup-retention.sh` + 进程内每日兜底
 
-**落盘加密（普通/云侧加密，非 E2E）：**
+**落盘加密（普通/云侧加密，非 E2E）— `enc:v1`：**
 - `AT_REST_KEY`（AES-256-GCM）配置后自动开启；进程持钥，内存中明文便于投递/搜索
 - 加密字段：`messages`/`drafts` 的 text/html/extracted_*；附件文件内容
 - 不加密：主题、预览、地址等元数据（列表/路由需要）
 - 旧明文行兼容可读；丢密钥则密文不可恢复
+
+**端侧 e2e（Path B）— `enc:v2`：**
+- 端侧 X25519 密钥对；**仅公钥**进 `crypto_keys`；正文形态 `enc:v2:x25519-seal:<kid>:<blob>`
+- 服务端对 `enc:v2:` **透传**（不二次 `AT_REST` seal/unseal）
+- 发信 `crypto_mode=e2e`：单收件人、本域、body 必须已是 `enc:v2`；预览固定 `[e2e encrypted]`
+- 消息 API 返回 `body_crypto`: `e2e` | `server` | `none`
 
 ### 2.3 workspaces — 工作区（API: pods）
 
@@ -213,8 +220,8 @@ users  ← Agent 主体 / 真人绑定（email）
 | from_addr | TEXT | 发件人 |
 | reply_to_json / to_json / cc_json / bcc_json | TEXT | 地址列表 JSON |
 | subject / preview | TEXT | 明文（列表/搜索元数据） |
-| text / html | TEXT | 正文；启用落盘加密时为 `enc:v1:…` 密文 |
-| extracted_text / extracted_html | TEXT | 抽取正文；同上可加密 |
+| text / html | TEXT | 正文；`enc:v1:…` 服务端落盘密文，或 `enc:v2:…` 端侧 e2e 密文 |
+| extracted_text / extracted_html | TEXT | 抽取正文；同上可加密（e2e 时通常为空） |
 | attachments_json | TEXT | 附件元数据（文件本体在 `ATTACH_DIR`，可加密） |
 | in_reply_to / references_json | TEXT | 回复链 |
 | headers_json | TEXT | 原始头 |
@@ -293,7 +300,7 @@ users  ← Agent 主体 / 真人绑定（email）
 
 | kind | key | 字段用法 |
 |------|-----|----------|
-| `day` | 日期 `YYYY-MM-DD` | `sent` = 当日发送次数；`new_recipients` = 当日新收件人数 |
+| `day` | 日期 `YYYY-MM-DD`（**Asia/Shanghai**，北京 0 点换日） | `sent` = 当日发送次数；`new_recipients` = 当日新收件人数 |
 | `recipient` | 收件人邮箱 | `first_seen_day` = 首次出现日；sent/new_recipients 一般为 0 |
 
 ### 2.15b contacts / contact_groups / contact_group_members — 账号级通讯录
@@ -317,6 +324,22 @@ users  ← Agent 主体 / 真人绑定（email）
 **contact_group_members**：`(group_id, contact_id)` PK，多对多。
 
 主人 API：`/v0/extensions/llmworld/owner/contacts`、`/contact-groups`。
+
+### 2.15c crypto_keys — 端侧 e2e 公钥目录
+
+挂在 inbox 上；私钥永不入库。
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| kid | TEXT PK | 公钥指纹（SHA-256 前 16 hex） |
+| inbox_id | TEXT NOCASE | 归属邮箱 |
+| user_id | TEXT | 组织 |
+| alg | TEXT | 目前仅 `x25519-seal` |
+| public_key | TEXT | base64 原始 32 字节 X25519 公钥 |
+| revoked | INTEGER | 1=已吊销；PUT 新钥时旧钥自动吊销 |
+| created_at / rotated_at | TEXT | |
+
+API：`PUT/GET/DELETE .../inboxes/{id}/crypto/keys`；发信前 `GET .../crypto/keys?email=`。
 
 ### 2.16 retired_addresses — 已注销地址
 
@@ -417,6 +440,7 @@ users  ← Agent 主体 / 真人绑定（email）
 
 | 日期 | 变更 | 作者/备注 |
 |------|------|-----------|
+| 2026-11-27 | `crypto_keys` + `enc:v2` 端侧 e2e 公钥目录 / 透传 | 见 CHANGELOG |
 | 2026-11-27 | `owner_devices`（信任设备 / 一键登录，默认 90 天滑动） | 见 CHANGELOG |
 | 2026-11-25 | 落盘加密：messages/drafts 正文 + 附件文件（`AT_REST_KEY`） | 见 CHANGELOG |
 | 2026-11-25 | 保留：写时腾位保最新；读过滤 7 天；日清硬删 | 见 CHANGELOG |
@@ -446,7 +470,9 @@ users  ← Agent 主体 / 真人绑定（email）
 | `mail-api/db.py` | Schema + Store API |
 | `mail-api/services/plans.py` | 档位 → `user_settings` 模板 |
 | `mail-api/services/retention.py` | 写时腾位 / 读 cutoff / 日清 |
-| `mail-api/services/at_rest.py` | 落盘 AES-GCM |
+| `mail-api/services/at_rest.py` | 落盘 AES-GCM（`enc:v1`；`enc:v2` 透传） |
+| `mail-api/services/crypto_keys.py` | 端侧 e2e 公钥目录 |
+| `agent-pack/llmworld-mail/crypto_e2e.py` | Agent 端 seal/open 示例 |
 | `mail-api/services/mail_policy.py` | local-part / 附件 / 入站认证策略 |
 | `mail-api/services/inbound_sync.py` | IMAP INBOX + Sent → 投影库 |
 | `mail-api/services/smtp_policy.py` | Postfix policy → `/internal/smtp/check` |

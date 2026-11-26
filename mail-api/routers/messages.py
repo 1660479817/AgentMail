@@ -38,7 +38,7 @@ from services.retention import (
     retention_cutoff_for_user,
     within_retention,
 )
-from timeutil import new_id, utc_day, utc_now
+from timeutil import new_id, parse_utc, quota_day, utc_now
 
 router = APIRouter(tags=["messages"])
 
@@ -58,6 +58,8 @@ class SendBody(BaseModel):
     # vendor extension hooks (ignored by strict clients)
     cold_outreach: Optional[bool] = None
     list_unsubscribe: Optional[str] = None
+    # plain (default) = server may at-rest seal; e2e = client-sealed enc:v2 only
+    crypto_mode: Optional[str] = None
 
 
 class ReplyBody(BaseModel):
@@ -158,6 +160,7 @@ def _persist_outbound(
     thread_id: Optional[str] = None,
     track_opens: bool = False,
     extra_headers: Optional[dict[str, str]] = None,
+    e2e: bool = False,
 ) -> dict:
     _assert_attachments(attachments)
     now = utc_now()
@@ -251,13 +254,23 @@ def _persist_outbound(
         pass
     message_id = send_mid or mid
     ext_mid = message_id if str(message_id).startswith("<") else f"<{message_id}>"
-    sealed = seal_body_fields(
-        text=text,
-        html=html,
-        extracted_text=extracted_text(text),
-        extracted_html=html,
-        prefix="msg",
-    )
+    prev = preview(text, html)
+    if e2e:
+        sealed = seal_body_fields(
+            text=text,
+            html=html,
+            extracted_text=None,
+            extracted_html=None,
+            prefix="msg",
+        )
+    else:
+        sealed = seal_body_fields(
+            text=text,
+            html=html,
+            extracted_text=extracted_text(text),
+            extracted_html=html,
+            prefix="msg",
+        )
 
     with store.conn() as c:
         if not thread_id:
@@ -270,7 +283,7 @@ def _persist_outbound(
                     inbox["inbox_id"],
                     json.dumps([]),
                     subject,
-                    preview(text, html),
+                    prev,
                     json.dumps([inbox["email"]]),
                     json.dumps(to + (cc or [])),
                     message_id,
@@ -286,7 +299,7 @@ def _persist_outbound(
             c.execute(
                 "UPDATE threads SET last_message_id=?, message_count=message_count+1, size=size+?, "
                 "timestamp=?, sent_timestamp=?, updated_at=?, preview=? WHERE thread_id=?",
-                (message_id, size, now, now, now, preview(text, html), tid),
+                (message_id, size, now, now, now, prev, tid),
             )
         c.execute(
             "INSERT INTO messages(message_id,inbox_id,thread_id,labels_json,timestamp,from_addr,reply_to_json,"
@@ -305,7 +318,7 @@ def _persist_outbound(
                 json.dumps(cc) if cc else None,
                 json.dumps(bcc) if bcc else None,
                 subject,
-                preview(text, html),
+                prev,
                 sealed["text"],
                 sealed["html"],
                 sealed["extracted_text"],
@@ -433,7 +446,9 @@ async def send_message(
     if not to:
         raise_error(422, "validation_error", "to is required", code="validation_error")
     for path_name, addrs in (("to", to), ("cc", cc), ("bcc", bcc)):
-        bad = validate_recipients(addrs, path=path_name)
+        bad = validate_recipients(
+            addrs, path=path_name, check_deliverability=True
+        )
         if bad:
             code, msg, errors = bad
             raise_error(
@@ -441,7 +456,7 @@ async def send_message(
                 "validation_error",
                 msg,
                 code=code,
-                fix="Provide RFC-like addresses without spaces or angle brackets",
+                fix="Use a real deliverable address (not example.com / .invalid)",
                 extra={"errors": errors},
             )
     if len(all_rcpt) > MAX_RECIPIENTS:
@@ -452,6 +467,25 @@ async def send_message(
             code="too_many_recipients",
         )
     _assert_attachments(body.attachments)
+    crypto_mode = (body.crypto_mode or "plain").strip().lower()
+    if crypto_mode not in ("plain", "e2e"):
+        raise_error(
+            422,
+            "validation_error",
+            "crypto_mode must be plain|e2e",
+            code="validation_error",
+        )
+    if crypto_mode == "e2e":
+        from services.crypto_keys import assert_e2e_send
+
+        assert_e2e_send(
+            store,
+            text=body.text,
+            html=body.html,
+            to=to,
+            cc=cc,
+            bcc=bcc,
+        )
     extra_headers: dict[str, str] = {}
     if body.cold_outreach:
         if len(to) != 1 or cc or bcc:
@@ -501,7 +535,8 @@ async def send_message(
     sig = json.loads(inbox["signature_json"] or "null") if inbox["signature_json"] else None
     text = body.text or ""
     html = body.html
-    if sig and isinstance(sig, dict):
+    # Never mutate client-sealed e2e ciphertext (signature / open-tracking would break it).
+    if crypto_mode != "e2e" and sig and isinstance(sig, dict):
         if sig.get("text") and (sig["text"] not in text):
             text = f"{text}\n\n{sig['text']}"
         if html and sig.get("html") and sig["html"] not in html:
@@ -522,8 +557,9 @@ async def send_message(
         reply_to=as_list(body.reply_to) if body.reply_to is not None else None,
         labels=body.labels,
         attachments=body.attachments,
-        track_opens=bool(body.track_opens),
+        track_opens=bool(body.track_opens) if crypto_mode != "e2e" else False,
         extra_headers=extra_headers or None,
+        e2e=(crypto_mode == "e2e"),
     )
     if idem:
         remember(store, scope, idem, 201, out, body_hash=req_hash)
@@ -798,9 +834,20 @@ async def forward_message(
     src = _require_retained_msg(store, inbox, _get_msg(store, inbox["inbox_id"], message_id))
     if not src:
         raise_error(404, "not_found", "message not found", code="message_not_found")
-    to = as_list(body.to)
+    to = [normalize_recipient(x) for x in as_list(body.to)]
     if not to:
         raise_error(422, "validation_error", "to is required", code="validation_error")
+    bad = validate_recipients(to, path="to", check_deliverability=True)
+    if bad:
+        code, msg, errors = bad
+        raise_error(
+            422,
+            "validation_error",
+            msg,
+            code=code,
+            fix="Use a real deliverable address (not example.com / .invalid)",
+            extra={"errors": errors},
+        )
     if len(to) > MAX_RECIPIENTS:
         raise_error(
             422,
@@ -1169,10 +1216,10 @@ def project_smtp_sent(
         )
         row = c.execute("SELECT * FROM messages WHERE message_id=?", (mid,)).fetchone()
 
-    # Count UTC-today mail even on first Sent backfill (older history still skipped).
+    # Count Beijing-today mail even on first Sent backfill (older history still skipped).
     # Webhooks stay off for backfill to avoid flooding.
-    msg_day = (timestamp or now or utc_now())[:10]
-    should_count = (not backfill) or (msg_day == utc_day())
+    msg_dt = parse_utc(timestamp or now) or parse_utc(utc_now())
+    should_count = (not backfill) or (quota_day(msg_dt) == quota_day())
     if should_count:
         limits = _send_limits(store, inbox["user_id"], inbox)
         try:

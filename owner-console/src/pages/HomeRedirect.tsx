@@ -28,7 +28,12 @@ export function HomeRedirect() {
   }, [token])
 
   if (!target) {
-    return <p className="text-sm text-[var(--color-muted-foreground)]">加载中…</p>
+    return (
+      <div className="space-y-3" aria-hidden>
+        <div className="h-24 animate-pulse rounded-2xl border border-[#e8eaed] bg-white" />
+        <div className="h-48 animate-pulse rounded-2xl border border-[#e8eaed] bg-white" />
+      </div>
+    )
   }
   return <Navigate to={target} replace />
 }

@@ -19,6 +19,11 @@ def extracted_text(text: Optional[str]) -> Optional[str]:
 
 
 def preview(text: Optional[str], html: Optional[str] = None, n: int = 160) -> str:
+    for v in (text, html):
+        if isinstance(v, str) and v.startswith("enc:v2:"):
+            return "[e2e encrypted]"
     src = (text or "") or re.sub(r"<[^>]+>", " ", html or "")
     src = re.sub(r"\s+", " ", src).strip()
+    if src.startswith("enc:v1:"):
+        return "[encrypted]"
     return src[:n]

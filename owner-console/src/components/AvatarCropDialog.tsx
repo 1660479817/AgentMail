@@ -100,7 +100,7 @@ export function AvatarCropDialog({
             >
               裁剪头像
             </h2>
-            <p className="mt-0.5 text-[12px] text-[#8b919a]">
+            <p className="mt-0.5 text-[14px] text-[#8b919a]">
               拖动调整位置，滚轮或滑条缩放
             </p>
           </div>
@@ -192,7 +192,7 @@ export function AvatarCropDialog({
                 type="button"
                 disabled={locked}
                 onClick={() => setRotation((r) => (r + 90) % 360)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium text-[#4b5563] transition-colors hover:bg-[#f3f4f6] hover:text-[#111827] disabled:opacity-40"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[14px] font-medium text-[#4b5563] transition-colors hover:bg-[#f3f4f6] hover:text-[#111827] disabled:opacity-40"
               >
                 <RotateCw className="h-3.5 w-3.5" />
                 旋转
@@ -201,7 +201,7 @@ export function AvatarCropDialog({
                 type="button"
                 disabled={locked}
                 onClick={resetView}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium text-[#4b5563] transition-colors hover:bg-[#f3f4f6] hover:text-[#111827] disabled:opacity-40"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[14px] font-medium text-[#4b5563] transition-colors hover:bg-[#f3f4f6] hover:text-[#111827] disabled:opacity-40"
               >
                 <Undo2 className="h-3.5 w-3.5" />
                 重置
@@ -210,7 +210,7 @@ export function AvatarCropDialog({
           </div>
 
           {error ? (
-            <p className="text-[13px] text-[var(--color-destructive)]">{error}</p>
+            <p className="text-[15px] text-[var(--color-destructive)]">{error}</p>
           ) : null}
         </div>
 

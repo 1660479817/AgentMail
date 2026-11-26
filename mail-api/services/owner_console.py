@@ -12,7 +12,7 @@ from db import Store
 from errors import raise_error
 from services.at_rest import seal_str
 from services.owner_auth import MAX_PER_DAY, MIN_INTERVAL_SEC
-from timeutil import parse_utc, utc_after, utc_day, utc_now
+from timeutil import parse_utc, quota_day, utc_after, utc_now
 
 log = logging.getLogger("owner_console")
 
@@ -78,7 +78,7 @@ def overview(store: Store, user_id: str, email: Optional[str]) -> dict[str, Any]
     from services.inbox_quota import allocated_sums, inbox_send_limit
 
     base = me_payload(store, user_id, email)
-    day = utc_day()
+    day = quota_day()
     with store.conn() as c:
         inboxes = c.execute(
             "SELECT * FROM inboxes WHERE user_id=? ORDER BY created_at DESC",
@@ -386,7 +386,7 @@ def get_inbox(store: Store, user_id: str, inbox_id: str) -> dict[str, Any]:
 
     out = inbox_out(row)
     settings = store.get_user_settings(user_id)
-    day = utc_day()
+    day = quota_day()
     sent, new_used = store.get_day_quota(row["inbox_id"])
     daily = inbox_send_limit(row, store, user_id)
     acct = account_limits(store, user_id)

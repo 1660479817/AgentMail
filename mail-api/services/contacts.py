@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any, Optional
 
 from config import MAIL_DOMAIN
 from db import Store
 from errors import raise_error
+from services.mail_policy import (
+    is_reserved_email_domain,
+    normalize_recipient,
+    recipient_error_message,
+    validate_recipient,
+)
 from timeutil import new_id, utc_now
 
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _SYSTEM_LOCALS = {"noreply", "no-reply", "mailer-daemon", "postmaster"}
 
 
@@ -23,8 +27,9 @@ def _norm_email(raw: str) -> Optional[str]:
         inner = s[s.rfind("<") + 1 : s.rfind(">")].strip()
         if inner:
             s = inner
-    s = s.lower().strip().strip("<>").strip()
-    if not _EMAIL_RE.match(s):
+    s = normalize_recipient(s).lower()
+    # Auto-ingest: syntax + reserved domain only (no MX — too heavy on every mail event)
+    if validate_recipient(s, check_deliverability=False) is not None:
         return None
     return s
 
@@ -37,12 +42,75 @@ def _parse_display_name(raw: str) -> Optional[str]:
 
 
 def _skip_address(email: str) -> bool:
+    """Skip for auto-ingest."""
     local, _, domain = email.partition("@")
     if domain == MAIL_DOMAIN.lower():
         return True
     if local in _SYSTEM_LOCALS:
         return True
+    if is_reserved_email_domain(domain):
+        return True
     return False
+
+
+def assert_manual_contact_email(raw: str) -> str:
+    """Validate + normalize email for manual add/edit. Raises on failure."""
+    s = (raw or "").strip()
+    if "<" in s and ">" in s:
+        inner = s[s.rfind("<") + 1 : s.rfind(">")].strip()
+        if inner:
+            s = inner
+    s = normalize_recipient(s).lower()
+
+    code = validate_recipient(s, check_deliverability=True)
+    if code == "invalid_recipient":
+        raise_error(
+            422,
+            "validation_error",
+            recipient_error_message(code),
+            code="invalid_email_format",
+            fix="Use a normal address like you@company.com",
+        )
+    if code == "reserved_email_domain":
+        raise_error(
+            422,
+            "validation_error",
+            "该域名是保留/测试域名，不能作为联系人",
+            code="reserved_email_domain",
+            fix="Use a real deliverable mailbox domain",
+        )
+    if code == "email_domain_undeliverable":
+        raise_error(
+            422,
+            "validation_error",
+            recipient_error_message(code),
+            code="email_domain_undeliverable",
+            fix="Check the domain spelling, or use another mailbox",
+        )
+    if code:
+        raise_error(
+            422,
+            "validation_error",
+            recipient_error_message(code),
+            code=code,
+        )
+
+    local, _, domain = s.partition("@")
+    if domain == MAIL_DOMAIN.lower():
+        raise_error(
+            422,
+            "validation_error",
+            f"不能添加 @{MAIL_DOMAIN} 平台地址为联系人",
+            code="platform_email_not_allowed",
+        )
+    if local in _SYSTEM_LOCALS:
+        raise_error(
+            422,
+            "validation_error",
+            "不能添加系统地址（如 noreply）为联系人",
+            code="system_email_not_allowed",
+        )
+    return s
 
 
 def upsert_seen(
@@ -381,16 +449,7 @@ def create_contact(
     note: Optional[str] = None,
     group_ids: Optional[list[str]] = None,
 ) -> dict[str, Any]:
-    email_n = _norm_email(email)
-    if not email_n:
-        raise_error(422, "validation_error", "invalid email", code="validation_error")
-    if _skip_address(email_n):
-        raise_error(
-            422,
-            "validation_error",
-            "cannot add platform or system addresses",
-            code="validation_error",
-        )
+    email_n = assert_manual_contact_email(email)
     name = (display_name or "").strip() or None
     if name and len(name) > 64:
         raise_error(422, "validation_error", "display_name max 64", code="validation_error")
@@ -404,7 +463,7 @@ def create_contact(
             (user_id, email_n),
         ).fetchone()
         if existing and not int(existing["hidden"] or 0):
-            raise_error(409, "conflict", "contact already exists", code="contact_exists")
+            raise_error(409, "conflict", "该联系人已存在", code="contact_exists")
         if existing:
             c.execute(
                 "UPDATE contacts SET display_name=?, note=?, source='manual', hidden=0,"
@@ -453,16 +512,7 @@ def update_contact(
             raise_error(404, "not_found", "contact not found", code="contact_not_found")
         new_email = row["email"]
         if email is not None:
-            email_n = _norm_email(email)
-            if not email_n:
-                raise_error(422, "validation_error", "invalid email", code="validation_error")
-            if _skip_address(email_n):
-                raise_error(
-                    422,
-                    "validation_error",
-                    "cannot use platform or system addresses",
-                    code="validation_error",
-                )
+            email_n = assert_manual_contact_email(email)
             clash = c.execute(
                 "SELECT contact_id FROM contacts WHERE user_id=? AND email=? COLLATE NOCASE"
                 " AND contact_id!=?",
@@ -474,7 +524,7 @@ def update_contact(
                 ).fetchone()["hidden"]
                 or 0
             ):
-                raise_error(409, "conflict", "email already used", code="contact_exists")
+                raise_error(409, "conflict", "该邮箱已被其他联系人使用", code="contact_exists")
             new_email = email_n
         new_name = row["display_name"] if display_name is None else (display_name.strip() or None)
         if new_name and len(new_name) > 64:

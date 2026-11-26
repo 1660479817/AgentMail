@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
-from timeutil import new_id, utc_day, utc_now
+from timeutil import new_id, quota_day, utc_now
 
 _lock = threading.Lock()
 _METRICS: deque[dict[str, Any]] = deque(maxlen=2000)
@@ -333,6 +333,7 @@ class Store:
             self._migrate_legacy_shape(c)
             self._ensure_user_links(c)
             self._ensure_contacts_tables(c)
+            self._ensure_crypto_keys(c)
             # After org→user rename; safe on fresh DBs too.
             if self._table_exists(c, "webhooks") and "user_id" in self._cols(c, "webhooks"):
                 c.execute(
@@ -574,6 +575,7 @@ class Store:
         c.execute(
             "CREATE INDEX IF NOT EXISTS idx_owner_devices_hash ON owner_devices(token_hash)"
         )
+        self._ensure_crypto_keys(c)
 
         if self._table_exists(c, "org_tiers"):
             c.execute("DROP TABLE org_tiers")
@@ -786,6 +788,30 @@ class Store:
         c.execute(
             "CREATE INDEX IF NOT EXISTS idx_contact_groups_user"
             " ON contact_groups(user_id, sort_order)"
+        )
+
+    def _ensure_crypto_keys(self, c: sqlite3.Connection) -> None:
+        """Inbox public-key directory for client-side e2e (enc:v2)."""
+        c.execute(
+            """
+            CREATE TABLE IF NOT EXISTS crypto_keys (
+              kid TEXT PRIMARY KEY,
+              inbox_id TEXT NOT NULL COLLATE NOCASE,
+              user_id TEXT NOT NULL,
+              alg TEXT NOT NULL,
+              public_key TEXT NOT NULL,
+              revoked INTEGER NOT NULL DEFAULT 0,
+              created_at TEXT NOT NULL,
+              rotated_at TEXT
+            )
+            """
+        )
+        c.execute(
+            "CREATE INDEX IF NOT EXISTS idx_crypto_keys_inbox"
+            " ON crypto_keys(inbox_id, revoked, created_at)"
+        )
+        c.execute(
+            "CREATE INDEX IF NOT EXISTS idx_crypto_keys_user ON crypto_keys(user_id)"
         )
 
     # ---- helpers ----
@@ -1122,7 +1148,7 @@ class Store:
         """Raise QuotaError if one more send with these recipients would exceed limits."""
         from services.inbox_quota import org_quota_bucket
 
-        day = utc_day()
+        day = quota_day()
         with self.conn() as c:
             inbox = c.execute(
                 "SELECT user_id FROM inboxes WHERE inbox_id=? COLLATE NOCASE",
@@ -1164,7 +1190,7 @@ class Store:
         """Enforce per-inbox daily send + account-level daily new recipients."""
         from services.inbox_quota import org_quota_bucket
 
-        day = utc_day()
+        day = quota_day()
         with self.conn() as c:
             inbox = c.execute(
                 "SELECT user_id FROM inboxes WHERE inbox_id=? COLLATE NOCASE",
@@ -1248,7 +1274,7 @@ class Store:
         """Return (sent_for_inbox, new_recipients_for_account)."""
         from services.inbox_quota import org_quota_bucket
 
-        day = utc_day()
+        day = quota_day()
         with self.conn() as c:
             row = c.execute(
                 "SELECT sent FROM quota_state WHERE inbox_id=? AND kind='day' AND key=?",

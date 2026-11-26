@@ -5,7 +5,7 @@ import json
 from typing import Any, Optional, Union
 
 from db import Store
-from services.at_rest import unseal_draft_row, unseal_row
+from services.at_rest import body_crypto_label, unseal_draft_row, unseal_row
 
 
 def _lj(row, key, default=None):
@@ -72,6 +72,7 @@ def message_out(row, *, include_body: bool = True) -> dict[str, Any]:
         "updated_at": row["updated_at"],
         "created_at": row["created_at"],
     }
+    out["body_crypto"] = body_crypto_label(row.get("text"), row.get("html"))
     if include_body:
         out["text"] = row["text"]
         out["html"] = row["html"]

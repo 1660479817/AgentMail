@@ -60,8 +60,8 @@ export function BrandLogo({
     size === 'lg'
       ? 'text-[1.75rem] md:text-[2rem]'
       : size === 'sm'
-        ? 'text-[15px]'
-        : 'text-[17px]'
+        ? 'text-[16px]'
+        : 'text-[18px]'
   const onDark = tone === 'dark'
 
   return (
@@ -79,7 +79,7 @@ export function BrandLogo({
       {tag ? (
         <span
           className={cn(
-            'rounded px-1.5 py-0.5 text-[10px] font-medium',
+            'rounded px-1.5 py-0.5 text-[12px] font-medium',
             onDark
               ? 'bg-white/12 text-white/75'
               : 'bg-[#e5e7eb] text-[#6b7280]',

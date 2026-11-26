@@ -8,7 +8,10 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { apiFetch } from '@/lib/api'
-import { formatDateTime } from '@/lib/format'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { EmptyState, InlineError, PageSkeleton } from '@/components/EmptyState'
+import { humanizeError } from '@/lib/errors'
+import { formatRelativeTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/store/auth'
 
@@ -66,6 +69,9 @@ export function ContactsPage() {
   const [note, setNote] = useState('')
   const [selectedGroups, setSelectedGroups] = useState<string[]>([])
   const [groupName, setGroupName] = useState('')
+  const [pendingDeleteContact, setPendingDeleteContact] = useState<Contact | null>(null)
+  const [pendingDeleteGroup, setPendingDeleteGroup] = useState<Group | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const querySuffix = useMemo(() => {
     const params = new URLSearchParams()
@@ -90,7 +96,7 @@ export function ContactsPage() {
     let cancelled = false
     setError(null)
     load().catch((err) => {
-      if (!cancelled) setError(err instanceof Error ? err.message : '加载失败')
+      if (!cancelled) setError(humanizeError(err, '加载失败'))
     })
     return () => {
       cancelled = true
@@ -147,8 +153,35 @@ export function ContactsPage() {
     )
   }
 
+  function validateContactEmail(raw: string): string | null {
+    const addr = raw.trim()
+    if (!addr) return '请填写邮箱'
+    const at = (addr.match(/@/g) || []).length
+    if (at !== 1) return '邮箱格式不正确'
+    const [local, domain] = addr.split('@')
+    if (!local || !domain || !domain.includes('.')) return '邮箱格式不正确'
+    if (domain.startsWith('.') || domain.endsWith('.') || domain.includes('..')) {
+      return '邮箱格式不正确'
+    }
+    const d = domain.toLowerCase()
+    if (
+      ['example.com', 'example.org', 'example.net', 'localhost', 'test', 'invalid', 'local'].includes(
+        d,
+      ) ||
+      /\.(example|invalid|localhost|test|local)$/i.test(d)
+    ) {
+      return '该域名是保留/测试域名，不能作为联系人'
+    }
+    return null
+  }
+
   async function saveContact() {
     if (!token) return
+    const formatErr = validateContactEmail(email)
+    if (formatErr) {
+      setError(formatErr)
+      return
+    }
     setBusy(true)
     setError(null)
     try {
@@ -159,7 +192,7 @@ export function ContactsPage() {
           {
             method: 'PATCH',
             body: JSON.stringify({
-              email,
+              email: email.trim(),
               display_name: displayName,
               note,
               group_ids: selectedGroups,
@@ -171,7 +204,7 @@ export function ContactsPage() {
         await apiFetch('/v0/extensions/llmworld/owner/contacts', token, {
           method: 'POST',
           body: JSON.stringify({
-            email,
+            email: email.trim(),
             display_name: displayName || undefined,
             note: note || undefined,
             group_ids: selectedGroups,
@@ -182,26 +215,49 @@ export function ContactsPage() {
       closeModal()
       await load()
     } catch (err) {
-      const payload = (err as { payload?: { message?: string } }).payload
-      setError(payload?.message || (err instanceof Error ? err.message : '保存失败'))
+      const payload = (
+        err as {
+          payload?: { message?: string; code?: string }
+        }
+      ).payload
+      const code = payload?.code
+      if (code === 'invalid_email_format') {
+        setError(payload?.message || '邮箱格式不正确')
+      } else if (code === 'email_domain_undeliverable') {
+        setError(payload?.message || '该邮箱域名无法接收邮件，请检查是否拼写错误')
+      } else if (code === 'reserved_email_domain') {
+        setError(payload?.message || '该域名是保留/测试域名，不能作为联系人')
+      } else if (
+        code === 'platform_email_not_allowed' ||
+        code === 'system_email_not_allowed'
+      ) {
+        setError(payload?.message || '不能添加该类型地址为联系人')
+      } else if (code === 'contact_exists') {
+        setError(payload?.message || '该联系人已存在')
+      } else {
+        setError(humanizeError(err, '保存失败'))
+      }
       setBusy(false)
     }
   }
 
-  async function deleteContact(c: Contact) {
-    if (!token) return
-    if (!confirm(`删除联系人 ${c.email}？`)) return
+  async function confirmDeleteContact() {
+    if (!token || !pendingDeleteContact) return
+    setDeleting(true)
+    setError(null)
     try {
       await apiFetch(
-        `/v0/extensions/llmworld/owner/contacts/${encodeURIComponent(c.contact_id)}`,
+        `/v0/extensions/llmworld/owner/contacts/${encodeURIComponent(pendingDeleteContact.contact_id)}`,
         token,
         { method: 'DELETE' },
       )
       setNotice('已删除')
+      setPendingDeleteContact(null)
       await load()
     } catch (err) {
-      const payload = (err as { payload?: { message?: string } }).payload
-      setError(payload?.message || (err instanceof Error ? err.message : '删除失败'))
+      setError(humanizeError(err, '删除失败'))
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -257,9 +313,11 @@ export function ContactsPage() {
     }
   }
 
-  async function deleteGroup(g: Group) {
-    if (!token) return
-    if (!confirm(`删除分组「${g.name}」？联系人会回到未分组。`)) return
+  async function confirmDeleteGroup() {
+    if (!token || !pendingDeleteGroup) return
+    const g = pendingDeleteGroup
+    setDeleting(true)
+    setError(null)
     try {
       await apiFetch(
         `/v0/extensions/llmworld/owner/contact-groups/${encodeURIComponent(g.group_id)}`,
@@ -270,10 +328,13 @@ export function ContactsPage() {
         setFilter({ kind: 'all' })
       }
       setNotice('分组已删除')
+      setPendingDeleteGroup(null)
+      setModal(null)
       await load()
     } catch (err) {
-      const payload = (err as { payload?: { message?: string } }).payload
-      setError(payload?.message || (err instanceof Error ? err.message : '删除失败'))
+      setError(humanizeError(err, '删除失败'))
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -292,7 +353,7 @@ export function ContactsPage() {
 
   function chipClass(active: boolean) {
     return cn(
-      'inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] transition-colors',
+      'inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[15px] transition-colors',
       active
         ? 'bg-[#1f1f1f] text-white'
         : 'bg-white text-[#3c424d] ring-1 ring-[#e8eaed] hover:bg-[#f7f8fa]',
@@ -303,7 +364,7 @@ export function ContactsPage() {
     <div className="w-full space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-[22px] font-semibold tracking-tight text-[#1f1f1f]">联系人</h1>
+          <h1 className="text-[24px] font-semibold tracking-tight text-[#1f1f1f]">联系人</h1>
           <p className="mt-1 text-sm text-[#8b919a]">
             账号共用通讯录 · 收发信自动收录 · 可手动维护
             {data ? ` · 共 ${data.total} 人` : ''}
@@ -335,7 +396,7 @@ export function ContactsPage() {
             全部
             <span
               className={cn(
-                'tabular-nums text-[11px]',
+                'tabular-nums text-[13px]',
                 filter.kind === 'all' ? 'text-white/70' : 'text-[#8b919a]',
               )}
             >
@@ -350,7 +411,7 @@ export function ContactsPage() {
             未分组
             <span
               className={cn(
-                'tabular-nums text-[11px]',
+                'tabular-nums text-[13px]',
                 filter.kind === 'ungrouped' ? 'text-white/70' : 'text-[#8b919a]',
               )}
             >
@@ -370,11 +431,11 @@ export function ContactsPage() {
             >
               {selectedGroupLabel || '分组'}
               {filter.kind === 'group' && selectedGroupLabel ? (
-                <span className="tabular-nums text-[11px] text-white/70">
+                <span className="tabular-nums text-[13px] text-white/70">
                   {groups.find((g) => g.group_id === filter.groupId)?.member_count ?? 0}
                 </span>
               ) : groups.length > 0 ? (
-                <span className="tabular-nums text-[11px] text-[#8b919a]">{groups.length}</span>
+                <span className="tabular-nums text-[13px] text-[#8b919a]">{groups.length}</span>
               ) : null}
               <ChevronDown className="h-3.5 w-3.5 opacity-70" />
             </button>
@@ -384,14 +445,14 @@ export function ContactsPage() {
                 onClick={(e) => e.stopPropagation()}
               >
                 {groups.length === 0 ? (
-                  <p className="px-3 py-2 text-[13px] text-[#8b919a]">暂无自定义分组</p>
+                  <p className="px-3 py-2 text-[15px] text-[#8b919a]">暂无自定义分组</p>
                 ) : (
                   groups.map((g) => (
                     <button
                       key={g.group_id}
                       type="button"
                       className={cn(
-                        'flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-[13px] hover:bg-[#f7f8fa]',
+                        'flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-[15px] hover:bg-[#f7f8fa]',
                         filter.kind === 'group' && filter.groupId === g.group_id
                           ? 'bg-[#f0f1f3] font-medium'
                           : '',
@@ -402,7 +463,7 @@ export function ContactsPage() {
                       }}
                     >
                       <span className="truncate">{g.name}</span>
-                      <span className="tabular-nums text-[11px] text-[#8b919a]">
+                      <span className="tabular-nums text-[13px] text-[#8b919a]">
                         {g.member_count}
                       </span>
                     </button>
@@ -411,7 +472,7 @@ export function ContactsPage() {
                 <div className="my-1 border-t border-[#ebecef]" />
                 <button
                   type="button"
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] text-[var(--color-primary)] hover:bg-[#f7f8fa]"
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-[15px] text-[var(--color-primary)] hover:bg-[#f7f8fa]"
                   onClick={() => {
                     setGroupMenuOpen(false)
                     setGroupName('')
@@ -424,7 +485,7 @@ export function ContactsPage() {
                 </button>
                 <button
                   type="button"
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] text-[#3c424d] hover:bg-[#f7f8fa]"
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-[15px] text-[#3c424d] hover:bg-[#f7f8fa]"
                   onClick={() => {
                     setGroupMenuOpen(false)
                     setModal('manage-groups')
@@ -439,26 +500,27 @@ export function ContactsPage() {
         </div>
       </div>
 
-      {error && !modal ? (
-        <p className="text-sm text-[var(--color-destructive)]">{error}</p>
+      {error && !modal && !pendingDeleteContact && !pendingDeleteGroup ? (
+        <InlineError message={error} onRetry={() => load().catch((err) => setError(humanizeError(err)))} />
       ) : null}
-      {notice ? <p className="text-sm text-emerald-700">{notice}</p> : null}
+      {notice ? (
+        <p className="rounded-xl bg-[#ecfdf5] px-4 py-3 text-sm text-emerald-700">{notice}</p>
+      ) : null}
 
       {!data ? (
-        <p className="text-sm text-[#8b919a]">加载中…</p>
+        <PageSkeleton rows={3} />
       ) : contacts.length === 0 ? (
-        <Card className="border-[#e8eaed] shadow-none">
-          <CardContent className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-sm text-[#8b919a]">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f0f1f3]">
-              <Users className="h-6 w-6" />
-            </div>
-            <p>暂无联系人</p>
+        <EmptyState
+          icon={<Users className="h-6 w-6" />}
+          title="暂无联系人"
+          description="收发信会自动收录；也可以手动添加常用地址。"
+          action={
             <Button variant="outline" size="sm" onClick={openCreate}>
               <Plus className="h-3.5 w-3.5" />
               添加联系人
             </Button>
-          </CardContent>
-        </Card>
+          }
+        />
       ) : (
         <div className="space-y-3">
           {contacts.map((c, i) => {
@@ -479,40 +541,40 @@ export function ContactsPage() {
                     </div>
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-[15px] font-semibold text-[#1f1f1f]">
+                        <span className="text-[16px] font-semibold text-[#1f1f1f]">
                           {c.display_name || c.email}
                         </span>
-                        <span className="rounded-md bg-[#f0f1f3] px-1.5 py-0.5 text-[11px] text-[#6b7280]">
+                        <span className="rounded-md bg-[#f0f1f3] px-1.5 py-0.5 text-[13px] text-[#6b7280]">
                           {c.source === 'manual' ? '手动' : '自动'}
                         </span>
                       </div>
                       {c.display_name ? (
-                        <div className="font-mono text-[13px] text-[#5c6675]">{c.email}</div>
+                        <div className="font-mono text-[15px] text-[#5c6675]">{c.email}</div>
                       ) : null}
                       {c.note ? (
-                        <div className="text-[13px] text-[#8b919a]">{c.note}</div>
+                        <div className="text-[15px] text-[#8b919a]">{c.note}</div>
                       ) : null}
                       <div className="flex flex-wrap items-center gap-2 pt-0.5">
                         {labels.length > 0 ? (
                           labels.map((name) => (
                             <span
                               key={name}
-                              className="rounded-full bg-[#f0f1f3] px-2 py-0.5 text-[11px] text-[#5c6675]"
+                              className="rounded-full bg-[#f0f1f3] px-2 py-0.5 text-[13px] text-[#5c6675]"
                             >
                               {name}
                             </span>
                           ))
                         ) : (
-                          <span className="text-[11px] text-[#b0b5bd]">未分组</span>
+                          <span className="text-[13px] text-[#b0b5bd]">未分组</span>
                         )}
                         {c.last_seen_at ? (
-                          <span className="text-[11px] text-[#b0b5bd]">
-                            最近 {formatDateTime(c.last_seen_at)}
+                          <span className="text-[13px] text-[#b0b5bd]">
+                            最近 {formatRelativeTime(c.last_seen_at)}
                           </span>
                         ) : null}
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-3 text-[13px]">
+                    <div className="flex shrink-0 items-center gap-3 text-[15px]">
                       <button
                         type="button"
                         className="text-[var(--color-primary)] hover:underline"
@@ -523,7 +585,7 @@ export function ContactsPage() {
                       <button
                         type="button"
                         className="text-[#8b919a] hover:text-[var(--color-destructive)] hover:underline"
-                        onClick={() => deleteContact(c)}
+                        onClick={() => setPendingDeleteContact(c)}
                       >
                         删除
                       </button>
@@ -681,12 +743,12 @@ export function ContactsPage() {
                   className="flex items-center justify-between gap-3 py-3"
                 >
                   <div className="min-w-0">
-                    <div className="truncate text-[14px] font-medium text-[#1f1f1f]">
+                    <div className="truncate text-[16px] font-medium text-[#1f1f1f]">
                       {g.name}
                     </div>
-                    <div className="text-[12px] text-[#8b919a]">{g.member_count} 人</div>
+                    <div className="text-[14px] text-[#8b919a]">{g.member_count} 人</div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-3 text-[13px]">
+                  <div className="flex shrink-0 items-center gap-3 text-[15px]">
                     <button
                       type="button"
                       className="inline-flex items-center gap-1 text-[var(--color-primary)] hover:underline"
@@ -703,7 +765,7 @@ export function ContactsPage() {
                     <button
                       type="button"
                       className="inline-flex items-center gap-1 text-[#8b919a] hover:text-[var(--color-destructive)] hover:underline"
-                      onClick={() => deleteGroup(g)}
+                      onClick={() => setPendingDeleteGroup(g)}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       删除
@@ -731,6 +793,27 @@ export function ContactsPage() {
           </div>
         </ModalShell>
       ) : null}
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteContact)}
+        destructive
+        busy={deleting}
+        title="删除联系人"
+        description={`确定删除 ${pendingDeleteContact?.email || ''}？`}
+        confirmLabel="删除"
+        onClose={() => setPendingDeleteContact(null)}
+        onConfirm={() => void confirmDeleteContact()}
+      />
+      <ConfirmDialog
+        open={Boolean(pendingDeleteGroup)}
+        destructive
+        busy={deleting}
+        title="删除分组"
+        description={`删除分组「${pendingDeleteGroup?.name || ''}」？联系人会回到未分组。`}
+        confirmLabel="删除"
+        onClose={() => setPendingDeleteGroup(null)}
+        onConfirm={() => void confirmDeleteGroup()}
+      />
     </div>
   )
 }

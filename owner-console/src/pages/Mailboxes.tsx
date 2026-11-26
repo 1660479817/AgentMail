@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Mail, Pencil, Plus } from 'lucide-react'
+import { Mail, MoreHorizontal, Pencil, Plus } from 'lucide-react'
 import { motion } from 'motion/react'
 import {
   AgentConnectModal,
   ModalShell,
   agentConnectPrompt,
 } from '@/components/AgentConnectModal'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { EmptyState, InlineError, PageSkeleton } from '@/components/EmptyState'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { apiFetch } from '@/lib/api'
+import { humanizeError } from '@/lib/errors'
 import { formatDate } from '@/lib/format'
 import { useAuthStore } from '@/store/auth'
 
@@ -43,7 +46,7 @@ type Me = {
   base_url?: string
 }
 
-type ModalKind = 'nickname' | 'bio' | 'create' | 'connect' | 'quota' | null
+type ModalKind = 'nickname' | 'bio' | 'create' | 'connect' | 'quota' | 'retire' | null
 
 function formatGiB(bytes?: number | null) {
   const n = Number(bytes || 0)
@@ -73,6 +76,9 @@ export function MailboxesPage() {
   const [storageGiB, setStorageGiB] = useState('1')
   const [newUser, setNewUser] = useState('')
   const [newNick, setNewNick] = useState('')
+  const [menuOpenId, setMenuOpenId] = useState<string | null>(null)
+  const [retireToken, setRetireToken] = useState<string | null>(null)
+  const [retireWarning, setRetireWarning] = useState<string | null>(null)
 
   const domain = me?.mail_domain || 'llmworld.net'
   const baseUrl = me?.base_url || 'https://mail.llmworld.net'
@@ -92,12 +98,19 @@ export function MailboxesPage() {
     if (!token) return
     let cancelled = false
     load().catch((err) => {
-      if (!cancelled) setError(err instanceof Error ? err.message : '加载失败')
+      if (!cancelled) setError(humanizeError(err, '加载失败'))
     })
     return () => {
       cancelled = true
     }
   }, [token, load])
+
+  useEffect(() => {
+    if (!menuOpenId) return
+    const close = () => setMenuOpenId(null)
+    window.addEventListener('click', close)
+    return () => window.removeEventListener('click', close)
+  }, [menuOpenId])
 
   useEffect(() => {
     if (searchParams.get('new') === '1') {
@@ -149,6 +162,8 @@ export function MailboxesPage() {
     setModal(null)
     setActive(null)
     setBusy(false)
+    setRetireToken(null)
+    setRetireWarning(null)
   }
 
   async function saveNick() {
@@ -165,8 +180,7 @@ export function MailboxesPage() {
       closeModal()
       await load()
     } catch (err) {
-      const payload = (err as { payload?: { message?: string } }).payload
-      setError(payload?.message || (err instanceof Error ? err.message : '保存失败'))
+      setError(humanizeError(err, '保存失败'))
       setBusy(false)
     }
   }
@@ -185,8 +199,7 @@ export function MailboxesPage() {
       closeModal()
       await load()
     } catch (err) {
-      const payload = (err as { payload?: { message?: string } }).payload
-      setError(payload?.message || (err instanceof Error ? err.message : '保存失败'))
+      setError(humanizeError(err, '保存失败'))
       setBusy(false)
     }
   }
@@ -221,8 +234,7 @@ export function MailboxesPage() {
       closeModal()
       await load()
     } catch (err) {
-      const payload = (err as { payload?: { message?: string } }).payload
-      setError(payload?.message || (err instanceof Error ? err.message : '保存失败'))
+      setError(humanizeError(err, '保存失败'))
       setBusy(false)
     }
   }
@@ -252,42 +264,56 @@ export function MailboxesPage() {
       closeModal()
       await load()
     } catch (err) {
-      const payload = (err as { payload?: { message?: string } }).payload
-      setError(payload?.message || (err instanceof Error ? err.message : '创建失败'))
+      setError(humanizeError(err, '创建失败'))
       setBusy(false)
     }
   }
 
-  async function retireInbox(box: Inbox) {
-    if (!token) return
-    if (!confirm(`确定注销 ${box.email}？地址将永久退役，无法再次创建同名邮箱。`)) {
-      return
-    }
+  function openRetire(box: Inbox) {
+    setActive(box)
+    setRetireToken(null)
+    setRetireWarning(null)
+    setModal('retire')
+    setError(null)
+    setMenuOpenId(null)
+  }
+
+  async function retireStep1() {
+    if (!token || !active) return
+    setBusy(true)
     setError(null)
     setNotice(null)
     try {
       const step1 = await apiFetch<{ confirm_token: string; warning?: string }>(
-        `/v0/extensions/llmworld/owner/inboxes/${encodeURIComponent(box.inbox_id)}`,
+        `/v0/extensions/llmworld/owner/inboxes/${encodeURIComponent(active.inbox_id)}`,
         token,
         { method: 'DELETE' },
       )
-      if (
-        !confirm(
-          `${step1.warning || '确认后将永久注销。'}\n\n再次确认注销 ${box.email}？`,
-        )
-      ) {
-        return
-      }
+      setRetireToken(step1.confirm_token)
+      setRetireWarning(step1.warning || '确认后将永久注销，无法再次创建同名邮箱。')
+      setBusy(false)
+    } catch (err) {
+      setError(humanizeError(err, '注销失败'))
+      setBusy(false)
+    }
+  }
+
+  async function retireStep2() {
+    if (!token || !active || !retireToken) return
+    setBusy(true)
+    setError(null)
+    try {
       await apiFetch(
-        `/v0/extensions/llmworld/owner/inboxes/${encodeURIComponent(box.inbox_id)}?confirm_token=${encodeURIComponent(step1.confirm_token)}`,
+        `/v0/extensions/llmworld/owner/inboxes/${encodeURIComponent(active.inbox_id)}?confirm_token=${encodeURIComponent(retireToken)}`,
         token,
         { method: 'DELETE' },
       )
-      setNotice(`已注销 ${box.email}`)
+      setNotice(`已注销 ${active.email}`)
+      closeModal()
       await load()
     } catch (err) {
-      const payload = (err as { payload?: { message?: string } }).payload
-      setError(payload?.message || (err instanceof Error ? err.message : '注销失败'))
+      setError(humanizeError(err, '注销失败'))
+      setBusy(false)
     }
   }
 
@@ -297,9 +323,22 @@ export function MailboxesPage() {
   return (
     <div className="w-full space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-[22px] font-semibold tracking-tight text-[#1f1f1f]">
-          邮箱管理
-        </h1>
+        <div>
+          <h1 className="text-[24px] font-semibold tracking-tight text-[#1f1f1f]">
+            邮箱管理
+          </h1>
+          {me?.settings ? (
+            <details className="mt-1 text-sm text-[#8b919a]">
+              <summary className="cursor-pointer select-none hover:text-[#5c6675]">
+                主账号额度（{me.plan}）：每日 {me.settings.daily_send_limit ?? '—'} 封 · 存储{' '}
+                {formatGiB(me.settings.storage_quota_bytes)} GiB
+              </summary>
+              <p className="mt-1 max-w-2xl leading-relaxed">
+                每日新收件人 {me.settings.daily_new_recipients_limit ?? '—'}（账号级）。发送与存储可在各邮箱间分配，总和不超过主账号额度。
+              </p>
+            </details>
+          ) : null}
+        </div>
         <Button
           variant="ink"
           onClick={openCreate}
@@ -311,28 +350,25 @@ export function MailboxesPage() {
         </Button>
       </div>
 
-      {me?.settings ? (
-        <p className="text-sm text-[#8b919a]">
-          主账号额度（{me.plan}）：每日发送 {me.settings.daily_send_limit ?? '—'} 封 · 存储{' '}
-          {formatGiB(me.settings.storage_quota_bytes)} GiB · 每日新收件人{' '}
-          {me.settings.daily_new_recipients_limit ?? '—'}
-          （账号级）· 可在各邮箱间分配发送与存储，总和不超过主账号额度
-        </p>
+      {error && !modal ? <InlineError message={error} onRetry={() => load().catch((err) => setError(humanizeError(err)))} /> : null}
+      {notice ? (
+        <p className="rounded-xl bg-[#ecfdf5] px-4 py-3 text-sm text-emerald-700">{notice}</p>
       ) : null}
-
-      {error && !modal ? (
-        <p className="text-sm text-[var(--color-destructive)]">{error}</p>
-      ) : null}
-      {notice ? <p className="text-sm text-emerald-700">{notice}</p> : null}
 
       {!me && inboxes.length === 0 ? (
-        <p className="text-sm text-[var(--color-muted-foreground)]">加载中…</p>
+        <PageSkeleton rows={2} />
       ) : inboxes.length === 0 ? (
-        <Card>
-          <CardContent className="p-10 text-center text-sm text-[var(--color-muted-foreground)]">
-            还没有邮箱。点击右上角「新建邮箱」，或通过 Agent 一键接入开通。
-          </CardContent>
-        </Card>
+        <EmptyState
+          icon={<Mail className="h-6 w-6" />}
+          title="还没有邮箱"
+          description="新建一个 *@llmworld.net 地址，或通过 Agent 一键接入开通。"
+          action={
+            <Button variant="ink" size="sm" onClick={openCreate} disabled={atCap}>
+              <Plus className="h-3.5 w-3.5" />
+              新建邮箱
+            </Button>
+          }
+        />
       ) : (
         <div className="space-y-3">
           {inboxes.map((box, i) => {
@@ -345,88 +381,94 @@ export function MailboxesPage() {
                 transition={{ delay: i * 0.04 }}
               >
                 <Card className="overflow-hidden border-[#e8eaed] shadow-none">
-                  <CardContent className="space-y-4 p-5 md:p-6">
-                    <div className="flex items-center gap-2.5">
-                      <Mail className="h-4 w-4 shrink-0 text-[#8b919a]" />
-                      <span className="break-all text-[15px] font-semibold text-[#1f1f1f]">
-                        {box.email}
-                      </span>
-                    </div>
-
-                    <div className="space-y-3 text-[13px]">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="w-[4.5rem] shrink-0 text-[#8b919a]">
-                          发信昵称：
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => openNick(box)}
-                          className="group inline-flex max-w-full items-center gap-1.5 text-left text-[#1f1f1f] hover:text-[var(--color-primary)]"
-                        >
-                          <span className="truncate">{box.display_name || '未设置'}</span>
-                          <Pencil className="h-3.5 w-3.5 shrink-0 opacity-40 group-hover:opacity-100" />
-                        </button>
+                  <CardContent className="p-5 md:p-6">
+                    <div className="flex items-start gap-3">
+                      <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#eef4ff] text-[var(--color-primary)]">
+                        <Mail className="h-4 w-4" />
                       </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="break-all text-[16px] font-semibold text-[#1f1f1f]">
+                              {box.email}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => openNick(box)}
+                              className="mt-0.5 inline-flex items-center gap-1 text-[15px] text-[#6b7280] hover:text-[var(--color-primary)]"
+                            >
+                              {box.display_name || '未设置昵称'}
+                              <Pencil className="h-3 w-3 opacity-50" />
+                            </button>
+                          </div>
+                          <div className="relative flex shrink-0 items-center gap-2">
+                            <Button
+                              variant="ink"
+                              size="sm"
+                              onClick={() => openConnect(box)}
+                            >
+                              接入 Agent
+                            </Button>
+                            <button
+                              type="button"
+                              className="rounded-lg p-2 text-[#8b919a] hover:bg-[#f0f1f3] hover:text-[#1f1f1f]"
+                              aria-label="更多"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                setMenuOpenId((id) =>
+                                  id === box.inbox_id ? null : box.inbox_id,
+                                )
+                              }}
+                            >
+                              <MoreHorizontal className="h-4 w-4" />
+                            </button>
+                            {menuOpenId === box.inbox_id ? (
+                              <div
+                                className="absolute right-0 top-full z-10 mt-1 min-w-[140px] rounded-xl border border-[#e8eaed] bg-white py-1 shadow-lg"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  className="block w-full px-3 py-2 text-left text-[15px] text-[#3c424d] hover:bg-[#f7f8fa]"
+                                  onClick={() => openQuota(box)}
+                                >
+                                  调整配额
+                                </button>
+                                <button
+                                  type="button"
+                                  className="block w-full px-3 py-2 text-left text-[15px] text-[var(--color-destructive)] hover:bg-[#fef2f2]"
+                                  onClick={() => openRetire(box)}
+                                >
+                                  注销地址
+                                </button>
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
 
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="w-[4.5rem] shrink-0 text-[#8b919a]">
-                          身份简介：
-                        </span>
                         <button
                           type="button"
                           onClick={() => openBio(box)}
-                          className="group inline-flex max-w-full items-center gap-1.5 text-left hover:text-[var(--color-primary)]"
+                          className="mt-3 block w-full rounded-xl bg-[#f7f8fa] px-3 py-2.5 text-left text-[15px] hover:bg-[#f0f1f3]"
                         >
-                          <span
-                            className={
-                              bio
-                                ? 'truncate text-[#1f1f1f]'
-                                : 'truncate text-[#8b919a]'
-                            }
-                          >
+                          <span className={bio ? 'text-[#1f1f1f]' : 'text-[#8b919a]'}>
                             {bio || '介绍一下这个 Agent 吧'}
                           </span>
-                          <Pencil className="h-3.5 w-3.5 shrink-0 opacity-40 group-hover:opacity-100" />
+                          <Pencil className="ml-1.5 inline h-3 w-3 text-[#b0b5bd]" />
                         </button>
-                      </div>
 
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="w-[4.5rem] shrink-0 text-[#8b919a]">配额：</span>
-                        <button
-                          type="button"
-                          onClick={() => openQuota(box)}
-                          className="group inline-flex max-w-full items-center gap-1.5 text-left text-[#1f1f1f] hover:text-[var(--color-primary)]"
-                        >
-                          <span>
-                            每日发送 {box.daily_send_limit ?? 50} 封 · 存储{' '}
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openQuota(box)}
+                            className="rounded-full bg-[#f0f1f3] px-2.5 py-1 text-[14px] text-[#5c6675] hover:bg-[#e4e7ec]"
+                          >
+                            {box.daily_send_limit ?? 50}/天 ·{' '}
                             {formatGiB(box.storage_quota_bytes)} GiB
-                          </span>
-                          <Pencil className="h-3.5 w-3.5 shrink-0 opacity-40 group-hover:opacity-100" />
-                        </button>
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <span className="w-[4.5rem] shrink-0 text-[#8b919a]">
-                            接入工具：
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => openConnect(box)}
-                            className="text-[var(--color-primary)] hover:underline"
-                          >
-                            去接入 Agent
                           </button>
-                        </div>
-                        <div className="flex items-center gap-4 text-xs text-[#8b919a]">
-                          <span>创建时间：{formatDate(box.created_at)}</span>
-                          <button
-                            type="button"
-                            onClick={() => retireInbox(box)}
-                            className="hover:text-[var(--color-destructive)] hover:underline"
-                          >
-                            注销地址
-                          </button>
+                          <span className="text-[13px] text-[#b0b5bd]">
+                            创建于 {formatDate(box.created_at)}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -622,9 +664,30 @@ export function MailboxesPage() {
         </ModalShell>
       ) : null}
 
+      {modal === 'retire' && active ? (
+        <ConfirmDialog
+          open
+          destructive
+          busy={busy}
+          title={retireToken ? '再次确认注销' : '注销邮箱地址'}
+          description={
+            retireToken
+              ? `${retireWarning || '确认后将永久注销。'}\n\n即将注销 ${active.email}`
+              : `确定注销 ${active.email}？地址将永久退役，无法再次创建同名邮箱。`
+          }
+          confirmLabel={retireToken ? '确认注销' : '继续'}
+          onClose={closeModal}
+          onConfirm={() => {
+            if (retireToken) void retireStep2()
+            else void retireStep1()
+          }}
+        />
+      ) : null}
+
       <AgentConnectModal
         open={modal === 'connect' && !!active}
         onClose={closeModal}
+        baseUrl={baseUrl}
         prompt={
           active
             ? agentConnectPrompt({

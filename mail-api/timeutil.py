@@ -1,6 +1,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from typing import Optional
+from zoneinfo import ZoneInfo
+
+# Daily send / new-recipient / points buckets reset at Beijing midnight.
+QUOTA_TZ = ZoneInfo("Asia/Shanghai")
 
 
 def utc_now() -> str:
@@ -8,7 +13,17 @@ def utc_now() -> str:
 
 
 def utc_day() -> str:
+    """UTC calendar day (legacy). Prefer quota_day() for send/points counters."""
     return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def quota_day(when: Optional[datetime] = None) -> str:
+    """Asia/Shanghai calendar day — daily quotas reset at Beijing 00:00."""
+    if when is None:
+        return datetime.now(QUOTA_TZ).strftime("%Y-%m-%d")
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when.astimezone(QUOTA_TZ).strftime("%Y-%m-%d")
 
 
 def utc_after(*, hours: int = 0, minutes: int = 0) -> str:

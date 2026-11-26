@@ -1,0 +1,16 @@
+# /etc/nginx/ops-allow.conf
+# 按需放开运营人员公网 IP；示例：
+# allow 203.0.113.10;
+# allow 198.51.100.0/24;
+
+# 本机与内网
+allow 127.0.0.1;
+allow ::1;
+allow 10.0.0.0/8;
+allow 172.16.0.0/12;
+allow 192.168.0.0/16;
+
+# 若暂时需要从任意公网访问（仅依赖控制台 Token），改为：
+# allow all;
+
+deny all;

@@ -1,0 +1,20 @@
+# secrets / local runtime
+**/.env
+**/.bootstrap-token
+**/.mailbox-credentials-reset.json
+**/*.db
+**/tokens.json
+**/client-config.json
+**/k10-client-config.json
+**/venv/
+**/.venv/
+**/.bootstrap_api_key
+**/attachments/
+**/node_modules/
+**/dist/
+**/__pycache__/
+compat/reports/
+*.pem
+*.key
+
+.DS_Store

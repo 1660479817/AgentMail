@@ -1,0 +1,3 @@
+# Blind-copy authenticated outbound mail to localpart+sent@domain
+# so a global Sieve can fileinto "Sent" (AgentMail IMAP Sent alignment).
+/^(.*)@([^@]+)$/	${1}+sent@${2}

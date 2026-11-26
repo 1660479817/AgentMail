@@ -1,0 +1,13 @@
+# Drop into Mailu overrides/dovecot/ (included by dovecot auth).
+# Requires checkpassword-llmworld executable + LLMWORLD_AUTH_* env on imap container.
+#
+# passdb {
+#   driver = checkpassword
+#   args = /overrides/checkpassword-llmworld /usr/libexec/dovecot/checkpassword-reply
+# }
+# Keep Mailu SQL/passdb as fallback after this block (order matters).
+
+passdb {
+  driver = checkpassword
+  args = /overrides/checkpassword-llmworld /bin/true
+}

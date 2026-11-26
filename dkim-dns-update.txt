@@ -1,0 +1,18 @@
+# Mailu cutover 后请更新 DNS DKIM（务必）
+
+旧选择子 `mail._domainkey` 仍指向华为 OpenDKIM，可暂时保留。
+Mailu 新 DKIM 选择子（需新增 TXT）：
+
+主机记录：
+  b5c153aad608._domainkey
+
+类型：TXT
+值（一整段，DNS 面板按厂商要求拆分即可）：
+
+v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA6FS93QSKcxUqNj0XLsNdiEDd8f4NEmjdQEkYdu0pVH9GJoS58WVfqNJlinPaRCRWdPht1dPHobz6n5QpfOgW3eg9gtYmNzghAa+urlYu8hJt94no2sF8OR+KgY8ydxnxQMUK79W4lKJwFGbFVUY7MJ3fGoEMtLbgXRf6hA/OlvlRw7r6EQjiAYshbYxhSlM38wpa9ktqPZguy5FwgI9pPG79jgyA/hkf0bhitN+seDhp79EUjc1qwS2RiJ6kU+cJs8Gbe4HvFKOoaaAX064zLFbMbuJwAZ4pI7hsCNttjWoPYfoQ1RwKezLP7YxlgklnKkoGKC9gtpTaFs5jPTqQWQIDAQAB
+
+验证：
+  dig +short TXT b5c153aad608._domainkey.llmworld.net @8.8.8.8
+
+说明：当前出站经华为 127.0.0.1:2525 中继，华为 OpenDKIM 仍可能用旧 `mail` 选择子签名；
+Mailu 自身也会签新选择子。两套 TXT 可并存。等确认 Mailu 签名稳定后，可再决定是否下线旧 `mail._domainkey`。

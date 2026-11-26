@@ -1,0 +1,7 @@
+# Auto-archive SMTP submissions into IMAP Sent via +sent subaddress + Sieve.
+sender_bcc_maps = pcre:/overrides/sender_bcc.pcre
+
+# Daily send / new-recipient quota gate (mail-api smtp_policy → /internal/smtp/check).
+# Policy FIRST so Mailu front (mynetworks) still hits the check; service DUNNO when
+# sender is not a local mailbox. Point at NAS mail-api SMTP_POLICY_PORT (default 10031).
+smtpd_recipient_restrictions = check_policy_service inet:192.168.3.22:10031, permit_mynetworks, permit_sasl_authenticated, reject_unauth_destination, permit

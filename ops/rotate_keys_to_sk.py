@@ -181,7 +181,7 @@ def main() -> int:
             print(f"FAIL inbox {inbox['inbox_id']}: {e}", file=sys.stderr)
             results.append({"inbox_id": inbox["inbox_id"], "action": "error", "error": str(e)})
 
-    # Org-scoped legacy am_ keys (keep bootstrap / ops-console)
+    # Org-scoped legacy am_ keys (keep bootstrap)
     keep_names = {"bootstrap", "ops-console"}
     with store.conn() as c:
         org_keys = c.execute(

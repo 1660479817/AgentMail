@@ -11,7 +11,7 @@
 
 1. **邮局能力完整**：真实收发、存储、IMAP/SMTP、域名与投递信誉（底层 [Mailu](https://github.com/Mailu/Mailu)）。
 2. **HTTP API 与上游 AgentMail 全量线级兼容**：路径、资源模型、字段对齐上游 `/v0`（黄金契约见 `specs/agentmail.openapi.json`；上游产品见 [agentmail.to](https://www.agentmail.to/)）。
-3. **在兼容层之上做 llmworld 扩展**：配额、运营台、内部投递钩子等（前缀 `/v0/extensions/llmworld`）。开户推荐：`POST /v0/agent/provision` → 主人邮箱正文下发 API Key；旧 OTP（`sign-up` → `human` → `verify` → `inboxes`）仍保留暂不用。
+3. **在兼容层之上做 llmworld 扩展**：配额、主人控制台、内部投递钩子等（前缀 `/v0/extensions/llmworld`）。开户推荐：`POST /v0/agent/provision` → 主人邮箱正文下发 API Key；旧 OTP（`sign-up` → `human` → `verify` → `inboxes`）仍保留暂不用。
 
 **客户侧 Agent 接入（AgentPost）：** 人类复制提示词 → Agent 读文档 / 用 CLI + Skill 自助开通。（托管 MCP 暂不对客宣传。）
 
@@ -75,7 +75,7 @@ Internet ──► 华为 Nginx/TLS
 |----|------|------|
 | **兼容标准面** | `/v0/*`（不含 extensions） | 应对齐上游 AgentMail 的**全部**公开 HTTP API + 文档中的 IMAP/SMTP 约定 |
 | **llmworld 扩展** | `/v0/extensions/llmworld/*` | 我们自己的能力，不要求上游 SDK 认识 |
-| **运营** | `/v0/extensions/llmworld/ops/*`、网页 `/ops/` | 平台内部，不进兼容清单 |
+| **主人控制台** | `/v0/extensions/llmworld/owner/*`、网页 `/app/` | 主人 OTP 会话；不进 Agent 兼容清单 |
 | **内部** | `/internal/*` | 邮局鉴权 / 投递钩子，不对公网业务调用方 |
 
 机器可读全量：线上 `GET /specs/openapi.json`（发布版）与仓库 `specs/agentmail.openapi.json`（上游快照）。
@@ -90,11 +90,10 @@ Internet ──► 华为 Nginx/TLS
 |------|------|
 | `mail-api/` | 控制面服务（唯一业务库 `mail_api.db`，表结构见 [DATABASE.md](./DATABASE.md)） |
 | `admin-api/` | **已退役**（见目录内 DEPRECATED.md；仅作历史/一次性迁库源） |
-| `ops-console/` | 运营台前端（`/ops/`） |
 | `owner-console/` | 主人控制台前端（OTP 登录、邮箱/Key/联系人） |
 | `ops/` | 部署与巡检（含 `cleanup-retention.sh`） |
 | `specs/` | OpenAPI（AsyncAPI / WebSocket 已下线） |
-| `compat/` | 兼容冒烟 / E2E |
+| `compat/` | 兼容冒烟 / E2E；**本机隔离测试**见 `compat/iso/`（上线前必跑） |
 | `overrides/` | Mailu 覆盖配置 |
 | `agent-pack/llmworld-mail/` | Agent 侧 CLI + Skill（`llmworld-agentpost` 命令；见包内 README） |
 
@@ -104,9 +103,9 @@ Internet ──► 华为 Nginx/TLS
 
 1. 对照 [API.md](./API.md) 兼容清单与 `/compat/status`，把仍是骨架/差异的上游接口补实。  
 2. 稳住邮局链路（开户、收信 sync、投递事件、限流与信誉）。  
-3. 迭代扩展与运营能力（运营台改档 UI、主人控制台体验等）。  
+3. 迭代扩展与主人控制台体验。  
 4. 迭代 Agent 文档与 Skill；可选平台内 E2E 不在当前默认路径。
 
-主人控制台：`https://agentmail.llmworld.net/app/`（外部邮箱 OTP；与 `/ops/` 运营台分离）。
+主人控制台：`https://agentmail.llmworld.net/app/`（外部邮箱 OTP）。
 
 Agent 子集见 [zh/AgentPost.md](./zh/AgentPost.md)。运维见 [OPS.md](./OPS.md)。库表见 [DATABASE.md](./DATABASE.md)（**改 schema 必须同步更新**）。变更见 [CHANGELOG.md](./CHANGELOG.md)。

@@ -469,14 +469,14 @@ POST /v0/agent/sign-up → POST /v0/agent/human → POST /v0/agent/verify {otp_c
 
 ### 2.1 限额（产品策略）
 
-模板源码：`mail-api/services/plans.py` → `PLAN_LIMITS`。限额物化到 `user_settings`；`users.plan` 为 `default` / `pro` / `vip` / `custom`（`free`→default，`business`→pro）。ops：`PATCH /v0/extensions/llmworld/ops/organizations/{id}/plan`。
+模板源码：`mail-api/services/plans.py` → `PLAN_LIMITS`。限额物化到 `user_settings`；`users.plan` 为 `default` / `pro` / `vip` / `custom`（`free`→default，`business`→pro）。改档目前走库内/脚本（运营台已下线）。
 
 | 档位 | 邮箱数 | 日发（主账号池） | 存储 | 日新收件人 | 保留 | 单邮箱日发硬顶 |
 |------|------:|-----------------:|-----:|-----------:|-----:|---------------:|
 | `default` | 2 | 300 | 1 GiB | 关闭（0） | 7 天 | 500 |
 | `pro` | 5 | 1500 | 10 GiB | 关闭（0） | 7 天 | 500 |
 | `vip` | 无限（-1） | 无限（0） | 无限（0） | 关闭（0） | 7 天 | 0 绕过硬顶 |
-| `custom` | ops 手工改 `user_settings`；改档不覆盖数字 | | | | | |
+| `custom` | 手工改 `user_settings`；改档不覆盖数字 | | | | | |
 
 日发送 / 存储写入 `user_settings` 为总额，再分配到 `inboxes.daily_send_limit` / `inboxes.storage_quota_bytes`（总和 ≤ 总额；新建默认 50/天，存储按剩余槽位均分）。日新收件人按主账号桶 `__user__:{user_id}` 统一计数。日配额按 **北京时间（Asia/Shanghai）0 点** 换日，不是 UTC。
 
@@ -495,31 +495,15 @@ POST /v0/agent/sign-up → POST /v0/agent/human → POST /v0/agent/verify {otp_c
 |------|------|------|
 | `GET` | `/v0/extensions/llmworld/send-quota` | 发送配额（按 inbox） |
 | `GET` | `/v0/extensions/llmworld/reserved-local-parts` | 保留本地部分 |
-| `GET` | `/v0/extensions/llmworld/retired-addresses` | 已注销地址 |
 | `PUT` | `/v0/extensions/llmworld/inboxes/{inbox_id}/crypto/keys` | 上传/轮换 inbox X25519 公钥（私钥留端侧） |
 | `GET` | `/v0/extensions/llmworld/inboxes/{inbox_id}/crypto/keys` | 列出本箱公钥（含已吊销） |
 | `GET` | `/v0/extensions/llmworld/crypto/keys?email=` | 查收件人当前有效公钥（发信前） |
 | `DELETE` | `/v0/extensions/llmworld/inboxes/{inbox_id}/crypto/keys/{kid}` | 吊销公钥 |
 | `POST` | `/v0/extensions/llmworld/inboxes/{inbox_id}/ingest` | 开发用入站模拟 |
-| `GET` | `/v0/extensions/llmworld/ops/health` | 运营台健康（`mode=v0-store`） |
-| `GET` | `/v0/extensions/llmworld/ops/stats/overview` | 总览：org / inbox / message(今日) / api_key 计数 |
-| `GET` | `/v0/extensions/llmworld/ops/organizations` | 组织分页列表 |
-| `GET` | `/v0/extensions/llmworld/ops/organizations/{organization_id}` | 组织详情 + pods / plan / settings |
-| `PATCH` | `/v0/extensions/llmworld/ops/organizations/{organization_id}/plan` | 改档：`{"plan":"free\|pro\|vip\|business\|custom"}` |
-| `GET` | `/v0/extensions/llmworld/ops/plans` | 返回各档限额模板 |
-| `GET` | `/v0/extensions/llmworld/ops/inboxes` | Inbox 分页/搜索 |
-| `GET` | `/v0/extensions/llmworld/ops/inboxes/{inbox_id}` | Inbox 详情（无密码明文） |
-| `GET` | `/v0/extensions/llmworld/ops/api-keys` | API Key 分页（仅 prefix，永不返回完整 token） |
-| `GET` | `/v0/extensions/llmworld/ops/retired-addresses` | 已退役地址列表 |
-| `POST` | `/v0/extensions/llmworld/ops/retired-addresses/{address}/unretire` | ops 清退役（可再建同名；不自动开箱） |
-
-运营台鉴权：`Authorization: Bearer <api_key>`，须为**无限制 Key**（`permissions` 为空），且 `organization_id` 属于 `OPS_ORG_IDS`（默认含 `DEFAULT_ORG_ID` / `org_llmworld`）。邮箱级 / 受限 Key → 403。
-
-网页运营台：`https://agentmail.llmworld.net/ops/`（目前只读浏览为主；改档走上述 PATCH；不计入 AgentPost 兼容）。
 
 ### 2.3 主人控制台（Owner Console）
 
-网页：`https://agentmail.llmworld.net/`（与 ops 分离；不做 Webmail）。  
+网页：`https://agentmail.llmworld.net/`（不做 Webmail）。  
 鉴权：外部邮箱 OTP → `owner_session`（`Authorization: Bearer ow_…`，约 7 天）+ 本机 `device_token`（`od_…`，约 90 天，可一键换新会话）。  
 **登录即注册**：未绑定邮箱也可请求 OTP；首次校验成功时创建 verified free org（尚无 inbox）。邮件频控（登录 OTP 与 reclaim 共用 `owner_otp_rate`）：同邮箱 **60s** 间隔、每日 **10** 封；OTP **10 分钟**有效、最多 **5** 次错试。  
 `logout` 只作废 session，不清设备绑定；「忘记此设备」走 `login/device/revoke`。

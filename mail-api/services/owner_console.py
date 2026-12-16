@@ -759,9 +759,9 @@ def reclaim_inbox(
     subject = f"[llmworld] New API key for {inbox_id}"
     text = (
         f"You requested a new API key for mailbox {inbox_id}.\n\n"
-        f"Open this one-time link within {CLAIM_TTL_HOURS}h to view the key:\n{claim_url}\n"
-        f"Link expires: {claim_expires}\n\n"
-        f"Previous inbox-scoped keys for this mailbox have been disabled.\n"
+        f"API key (copy and paste to your Agent — store securely):\n{raw_key}\n\n"
+        f"Previous inbox-scoped keys for this mailbox have been disabled.\n\n"
+        f"Backup one-time claim link (expires {claim_expires}):\n{claim_url}\n\n"
         f"If you did not request this, contact support.\n"
     )
     try:

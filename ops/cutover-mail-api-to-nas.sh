@@ -218,6 +218,5 @@ REMOTE
 echo "==> public smoke"
 curl -fsS --max-time 15 https://agentmail.llmworld.net/health; echo
 curl -fsS --max-time 15 https://agentmail.llmworld.net/compat/status | head -c 400; echo
-curl -fsS --max-time 15 https://agentmail.llmworld.net/v0/extensions/llmworld/ops/health; echo
 
 echo "CUTOVER DONE $STAMP"

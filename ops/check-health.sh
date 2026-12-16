@@ -70,8 +70,7 @@ fi
 
 for url in \
   http://127.0.0.1:18091/health \
-  http://127.0.0.1:18091/compat/status \
-  http://127.0.0.1:18091/v0/extensions/llmworld/ops/health
+  http://127.0.0.1:18091/compat/status
 do
   if curl -fsS --max-time 5 "$url" >/dev/null; then
     note "OK  $url"

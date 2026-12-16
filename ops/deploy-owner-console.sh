@@ -6,8 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REMOTE="${REMOTE:-mail-hw}"
 REMOTE_DIR="${REMOTE_DIR:-/opt/llmworld-owner-console}"
 
-# Prefer local buildx; if Docker daemon / Hub unavailable, sync prebuilt dist and
-# reuse the already-present llmworld-ops-console nginx image on the edge host.
+# Prefer local buildx; if Docker unavailable, sync prebuilt dist and pull nginx:alpine on edge.
 echo "==> ensure local dist"
 (cd "$ROOT/owner-console" && npm run build)
 
@@ -23,11 +22,11 @@ if docker info >/dev/null 2>&1; then
     docker save llmworld-owner-console:latest | gzip | ssh -o BatchMode=yes "$REMOTE" 'gunzip | docker load'
     USE_OWN_IMAGE=1
   else
-    echo "==> buildx failed; will reuse ops nginx image on remote"
+    echo "==> buildx failed; remote will use nginx:1.27-alpine"
     USE_OWN_IMAGE=0
   fi
 else
-  echo "==> local docker unavailable; will reuse ops nginx image on remote"
+  echo "==> local docker unavailable; remote will use nginx:1.27-alpine"
   USE_OWN_IMAGE=0
 fi
 
@@ -41,8 +40,8 @@ USE_OWN_IMAGE=${USE_OWN_IMAGE:-0}
 if [[ "\$USE_OWN_IMAGE" == "1" ]] && docker image inspect llmworld-owner-console:latest >/dev/null 2>&1; then
   IMG=llmworld-owner-console:latest
 else
-  IMG=llmworld-ops-console:latest
-  docker image inspect "\$IMG" >/dev/null
+  IMG=nginx:1.27-alpine
+  docker pull "\$IMG"
 fi
 
 docker rm -f llmworld-owner-console 2>/dev/null || true
@@ -64,24 +63,40 @@ services:
 YML
 
 cp /tmp/llmworld-app.conf /etc/nginx/snippets/llmworld-app.conf
+# Drop legacy ops console nginx include / locations if still present.
+rm -f /etc/nginx/snippets/llmworld-ops.conf /etc/nginx/ops-allow.conf
 python3 - <<'PY'
 from pathlib import Path
+import re
 p = Path("/etc/nginx/sites-enabled/mail-api")
 text = p.read_text()
+# Remove ops snippet include and /ops/ location blocks.
+text2 = re.sub(
+    r"\n[ \t]*include /etc/nginx/snippets/llmworld-ops\.conf;\n?",
+    "\n",
+    text,
+)
+text2 = re.sub(
+    r"\n[ \t]*location(?:\s+=|\s+\^~)?\s+/ops[^\n]*\{(?:[^{}]|\{[^{}]*\})*\}\n?",
+    "\n",
+    text2,
+    flags=re.M,
+)
+if text2 != text:
+    p.write_text(text2)
+    text = text2
+    print("nginx ops locations/include removed")
+
 inc = "    include /etc/nginx/snippets/llmworld-app.conf;\n"
 if "llmworld-app.conf" in text:
     print("nginx already included")
 else:
     for marker in (
-        "    include /etc/nginx/snippets/llmworld-ops.conf;",
-        "    location ^~ /ops/",
         "    location ^~ /v0/",
+        "    location /v0/",
     ):
         if marker in text:
-            if marker.startswith("    include"):
-                text = text.replace(marker, marker + "\n" + inc.rstrip("\n"), 1)
-            else:
-                text = text.replace(marker, inc + marker, 1)
+            text = text.replace(marker, inc + marker, 1)
             p.write_text(text)
             print("nginx include inserted")
             break
@@ -105,6 +120,8 @@ else:
     else:
         print("warn: catch-all marker not found; check sites-enabled/mail-api")
 PY
+# Stop legacy ops console container if still running.
+docker rm -f llmworld-ops-console 2>/dev/null || true
 nginx -t
 systemctl reload nginx
 echo "owner console: https://agentmail.llmworld.net/"

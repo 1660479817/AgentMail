@@ -76,7 +76,7 @@ systemctl restart mail-api
 sleep 2
 systemctl --no-pager --full status mail-api | head -20
 curl -fsS http://127.0.0.1:8091/compat/status | head -c 400; echo
-curl -fsS http://127.0.0.1:8091/v0/extensions/llmworld/ops/health; echo
+curl -fsS http://127.0.0.1:8091/health; echo
 REMOTE
 
 echo "==> patch nginx"
@@ -227,7 +227,6 @@ ssh -o BatchMode=yes "$HOST" 'chmod +x /opt/llmworld-ops/*.sh; systemctl is-acti
 
 echo "==> public smoke"
 curl -fsS https://agentmail.llmworld.net/compat/status | python3 -m json.tool | head -40
-curl -fsS https://agentmail.llmworld.net/v0/extensions/llmworld/ops/health; echo
 curl -fsS https://agentmail.llmworld.net/health; echo
 curl -fsS -o /dev/null -w "openapi=%{http_code} track=%{http_code}\n" https://agentmail.llmworld.net/specs/openapi.json
 

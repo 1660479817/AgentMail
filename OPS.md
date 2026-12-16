@@ -11,7 +11,7 @@
 
 | 角色 | 机器 | 访问 | 跑什么 |
 |------|------|------|--------|
-| 边缘 / 公网入口 | 华为云 `agentmail.llmworld.net`（`124.71.187.67`） | SSH：`mail-hw` | Nginx、TLS、Postfix 中继、运营台容器、到 NAS 的端口隧道；**无业务存储** |
+| 边缘 / 公网入口 | 华为云 `agentmail.llmworld.net`（`124.71.187.67`） | SSH：`mail-hw` | Nginx、TLS、Postfix 中继、主人控制台容器、到 NAS 的端口隧道；**无业务存储** |
 | 邮局 + 控制面 | NAS `192.168.3.22` | SSH：`cs-nas-knot`（外出用 `cs-nas-remote`） | Mailu + `mail-api` + SQLite/附件 |
 
 ```
@@ -20,7 +20,6 @@ Internet
    ▼
 华为 Nginx
    ├─ /v0 /v1 /specs /compat /health /internal /t  →  127.0.0.1:18091  （隧道 → NAS mail-api :8091）
-   ├─ /ops                                         →  运营台 :8090（前端仍在华为）
    ├─ /app                                         →  主人控制台 :8092（前端仍在华为）
    └─ /admin /api + 邮件端口 25/465/587/993/...     →  隧道 → NAS Mailu
                                                               │
@@ -30,13 +29,14 @@ Mailu 出站 RELAY ──► 华为 Postfix :2525 ──► 互联网
 
 | 组件 | 路径 / 单元 | 作用 |
 |------|-------------|------|
-| mail-api | **NAS** `/opt/mail-api` · `systemctl status mail-api` | 控制面 API + 唯一业务库 `mail_api.db`（表结构见 [DATABASE.md](./DATABASE.md)）+ 入站同步 + **只读 ops** |
+| mail-api | **NAS** `/opt/mail-api` · `systemctl status mail-api` | 控制面 API + 唯一业务库 `mail_api.db`（表结构见 [DATABASE.md](./DATABASE.md)）+ 入站同步 |
 | admin-api / admin.db | **已退役** | 启动时若仍存在 `admin.db` 会一次性迁入；迁完可备份删除 |
-| 运营台 | 华为 Docker `llmworld-ops-console` · `:8090` | `https://agentmail.llmworld.net/ops/`（总览 / 组织 / Inbox / API Keys；API 打 NAS `/v0/.../ops`） |
 | 主人控制台 | 华为 Docker `llmworld-owner-console` · `:8092` | `https://agentmail.llmworld.net/`（OTP 登录 / Claim / 邮箱·Key·联系人；API 打 `/v0/.../owner`） |
 | Mailu | NAS `/mailu` · `docker compose --env-file mailu.env` | 真实邮件收发与存储 |
 | 华为 mail-api | **已 mask**；旧库归档在 `/opt/mail-api-archive-*` | 勿再启用写路径 |
 | 运维脚本 | `/opt/llmworld-ops` | 健康检查、备份、退信上报 |
+
+> 运营台 `/ops/` 与 `/v0/extensions/llmworld/ops` **已下线**（仓库不再包含 `ops-console/`）。
 
 DNS（A/MX/PTR/SPF/DKIM/DMARC）见 [dkim-dns-update.txt](./dkim-dns-update.txt)。Webmail 已关（`WEBMAIL=none`）。
 
@@ -73,20 +73,12 @@ systemctl status mailu-hw-tunnel   # 含 -R 18091→8091
 ### 部署 mail-api（开发机 → NAS）
 
 ```bash
-./ops/deploy-mail-api-nas.sh      # 同步代码 + uv/venv 到 NAS
+./compat/iso/run_iso_tests.sh     # 本机隔离测试（不连 Mailu / 不用生产库）
+./ops/deploy-mail-api-nas.sh      # 默认会先跑 iso；通过后才同步到 NAS
+# 紧急跳过门禁：SKIP_ISO_TEST=1 ./ops/deploy-mail-api-nas.sh
 # 首次/迁库切流：./ops/cutover-mail-api-to-nas.sh
 # 旧脚本 deploy-mail-api.sh 仍指向华为，生产勿用（单元已 mask）
 ```
-
-### 部署运营台
-
-本机 Docker 可用时：`./ops/deploy-ops-console.sh`。  
-若镜像拉不下来：本机 `npm run build`，把 `ops-console/dist/` 同步到服务器后 `docker cp` 进现有容器（见上次排障经验）。
-
-运营台为**只读**：登录粘贴平台无限制 API Key；数据来自 NAS `mail_api.db`（`/ops/health` 应返回 `mode=v0-store`）。开户不走运营台，走 AgentPost `/v0/agent/*`。
-
-改 ops API：改仓库 `mail-api/routers/ops.py` → `./ops/deploy-mail-api-nas.sh` → `ssh cs-nas-knot 'sudo systemctl restart mail-api'`。  
-`OPS_ORG_IDS`（逗号分隔）控制哪些组织的无限制 Key 可进运营台；默认 `DEFAULT_ORG_ID` / `org_llmworld`。
 
 ### 部署主人控制台
 
@@ -114,7 +106,6 @@ systemctl status mailu-hw-tunnel   # 含 -R 18091→8091
 | `IMAP_HOST` / `PORT` | 本机拉信：`agentmail.llmworld.net:993` |
 | `INTERNAL_AUTH_SECRET` | `/internal/*` 与 Mailu `llmworld-auth.secret` 一致 |
 | `LEGACY_ADMIN_DB` | 可选；一次性迁库源路径（默认 `/opt/mail-admin-api/admin.db`） |
-| `OPS_ORG_IDS` | 允许进运营台的组织 ID（逗号分隔；默认含 `org_llmworld`） |
 | `V1_SHIM_ENABLED` | 旧 `/v1/send` 等 shim |
 | `RETENTION_CLEANUP_ENABLED` | 进程内日清开关（默认开） |
 | `RETENTION_CLEANUP_INTERVAL_SEC` | 进程内兜底间隔（生产 **86400**） |
@@ -141,7 +132,7 @@ Mailu：`LLMWORLD_AUTH_URL=http://192.168.3.22:8091/internal/auth/imap`（局域
 
 **端侧 e2e（`enc:v2`）：** 表 `crypto_keys` 只存公钥；私钥在 Agent 本机（如 `~/.llmworld/keys/`）。服务端对 `enc:v2:` 透传，**不要**用 `AT_REST_KEY` 去解。控制台只能看到「e2e 密文」提示，不能预览正文。
 
-改档：`PATCH /v0/extensions/llmworld/ops/organizations/{id}/plan`（见 [API.md](./API.md) §2）；模板见 `services/plans.py`。
+改档：直接改 NAS `mail_api.db` 的 `users.plan` / `user_settings`（或调用 `store.apply_plan`），模板见 `services/plans.py`。运营台 API 已移除。
 
 ---
 
@@ -154,7 +145,6 @@ Mailu：`LLMWORLD_AUTH_URL=http://192.168.3.22:8091/internal/auth/imap`（局域
 | API 发信成功但对方收不到 | Mailu 队列 · 华为 Postfix 中继 · DNS/DKIM · 对方拒信 |
 | 对方已寄出但 API `GET messages` 没有 | 该 inbox 是否有 `password`（原 inbox_secrets）；`INBOUND_SYNC`；本机 IMAP |
 | IMAP 登录失败 | Key 是否对应该邮箱；admin `nginx.py` 回调；993 转发 |
-| 运营台空白 / 接口 404 | 前端是否打 `/v0/extensions/llmworld/ops`；`ops/health` 是否 `mode=v0-store`；Key 是否无限制且在 `OPS_ORG_IDS` |
 | 华为磁盘又出现 `mail_api.db` | 单元是否被误 unmask；立即停写并迁回 NAS |
 
 ### AgentPost 契约完备扫描（191 op，不含扩展）
@@ -197,7 +187,6 @@ INTERNAL_AUTH_SECRET=... MESSAGE_ID='...' /opt/llmworld-ops/report-bounce.sh
 | `deploy-mail-api-nas.sh` | 开发机 → NAS | **生产**发布控制面（uv + CPython 3.12） |
 | `cutover-mail-api-to-nas.sh` | 开发机 | 迁库 + 隧道 `:18091` + Nginx 切流 + mask 华为单元 |
 | `deploy-mail-api.sh` | 开发机 → 华为 | **遗留**；华为单元已 mask，勿用于生产 |
-| `deploy-ops-console.sh` | 开发机 → 华为 | 发布运营台（需能 build 镜像） |
 | `check-health.sh` | 华为 cron | 服务 / 磁盘 / 证书 / API / 隧道 |
 | `check-tunnel.sh` | NAS | 隧道与 Mailu 容器 |
 | `check-dkim.sh` | 任意 | DKIM DNS |

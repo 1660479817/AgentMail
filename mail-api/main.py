@@ -21,13 +21,13 @@ from config import (
 )
 from db import Store
 from errors import error_body, http_error_handler
+from mcp import router as mcp_router
 from routers import (
     drafts,
     extensions,
     inboxes,
     internal,
     messages,
-    ops,
     owner,
     platform,
     shim_v1,
@@ -85,9 +85,9 @@ app.include_router(drafts.router)
 app.include_router(webhooks.router)
 app.include_router(extensions.router)
 app.include_router(owner.router)
-app.include_router(ops.router)
 app.include_router(internal.router)
 app.include_router(shim_v1.router)
+app.include_router(mcp_router.router)
 
 
 @app.on_event("startup")
@@ -137,10 +137,12 @@ async def root():
         "compat": "agentmail-wire",
         "api": "/v0",
         "openapi": "/specs/openapi.json",
+        "agent_openapi": "/specs/agent-openapi.json",
+        "mcp": "/mcp",
         "asyncapi": "/specs/asyncapi.json",
         "docs": "/docs",
         "extensions": "/v0/extensions/llmworld",
-        "ops": "/v0/extensions/llmworld/ops",
+        "agent_capabilities": "/v0/extensions/llmworld/agent/capabilities",
         "v1_shim": "/v1 (deprecated)",
     }
 
@@ -156,6 +158,15 @@ async def openapi_spec():
     if path.exists():
         return FileResponse(path, media_type="application/json")
     return JSONResponse({"error": "spec missing"}, status_code=404)
+
+
+@app.get("/specs/agent-openapi.json")
+async def agent_openapi_spec():
+    """llmworld Agent subset (includes provision + extensions). Prefer over upstream snapshot."""
+    path = SPECS_DIR / "agent-openapi.json"
+    if path.exists():
+        return FileResponse(path, media_type="application/json")
+    return JSONResponse({"error": "agent spec missing"}, status_code=404)
 
 
 @app.get("/specs/asyncapi.json")
@@ -190,7 +201,8 @@ async def compat_status():
         "accounts.stub",
         "websockets",
         "extensions.llmworld",
-        "extensions.llmworld.ops",
+        "extensions.llmworld.agent",
+        "mcp",
         "inbound_sync",
         "delivery_events",
         "v1.shim",

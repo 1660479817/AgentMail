@@ -4,7 +4,7 @@
 > **库文件：** NAS `/opt/mail-api/mail_api.db`（环境变量 `MAIL_API_DB`）  
 > **维护约定：** 凡增删表、改字段、改含义，**必须同步更新本文**，并在 [CHANGELOG.md](./CHANGELOG.md) 记一笔。
 
-本库是控制面元数据（用户、工作区、邮箱、鉴权、配额、API 投影等）。**邮件实体不在本库**，真相在 Mailu。运营台只读本库（`/v0/extensions/llmworld/ops`）。
+本库是控制面元数据（用户、工作区、邮箱、鉴权、配额、API 投影等）。**邮件实体不在本库**，真相在 Mailu。
 
 ### 产品模型 vs AgentPost 线名
 

@@ -52,6 +52,11 @@ ALL_PERMISSIONS = (
     "calendar_event_create",
     "calendar_event_update",
     "calendar_event_delete",
+    # llmworld agent-platform extensions
+    "contact_read",
+    "contact_write",
+    "quota_update",
+    "inbox_retire",
 )
 
 # Historically opt-in; unrestricted keys now include it so release is callable

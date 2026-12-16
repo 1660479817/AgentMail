@@ -22,7 +22,7 @@ Public URL: `https://agentmail.llmworld.net/en/AgentPost.md`
 | Mail domain | `@llmworld.net` |
 | Time | UTC ISO-8601 (e.g. `2026-11-26T01:00:00Z`) |
 
-**In scope:** owner-assisted provision, email API key to owner, send/list/read messages, send-quota lookup.
+**In scope:** owner-assisted provision, API key in the owner email body, send/reply/list/read, quota, contacts, webhooks, confirm protocol, capabilities catalog. Agent OpenAPI: `GET /specs/agent-openapi.json`.
 
 Mail clients (short): hosts come from `GET /compat/status` → `imap_smtp`. Typical host is `agentmail.llmworld.net` (IMAP **993**; SMTP **465** or **587**). Username is the inbox address; password is the API key.
 
@@ -182,20 +182,37 @@ Content-Type: application/json
 
 ---
 
-## 4.1 Owner address book (read-only)
+## 4.1 Owner address book
 
-Contacts and groups the owner maintains in the console. Agents can **read** them with the API key (no writes). Look up a recipient before drafting; use `note`, `group_name`, and `relation`. Addresses marked `do_not_contact` are rejected on send (`403`, `do_not_contact`).
+Contacts and groups the owner maintains. Agents may read and write (`contact_read` / `contact_write`). Organization-scoped keys must pass `inbox_id`. Look up a recipient before drafting. Addresses marked `do_not_contact` are rejected on send (`403`).
 
 ```http
-GET /v0/extensions/llmworld/contacts/groups
-GET /v0/extensions/llmworld/contacts?group=Customers&q=procurement
-GET /v0/extensions/llmworld/contacts/by-email/alex@acme.com
-Authorization: Bearer <api_key>
+GET    /v0/extensions/llmworld/contacts/groups?inbox_id=<inbox>
+GET    /v0/extensions/llmworld/contacts?inbox_id=<inbox>&group=Customers&q=procurement
+GET    /v0/extensions/llmworld/contacts/by-email/alex@acme.com?inbox_id=<inbox>
+POST   /v0/extensions/llmworld/contacts
+PATCH  /v0/extensions/llmworld/contacts/{contact_id}
+DELETE /v0/extensions/llmworld/contacts/{contact_id}
 ```
 
-Replace `alex@acme.com` with a real address.
+Replace `alex@acme.com` with a real address. Successful sends may include `recipient_context`.
 
-Successful sends may include `recipient_context` (note / group hints) for known addresses.
+## 4.2 Webhooks
+
+HTTPS callbacks: `GET/POST /v0/webhooks`, `DELETE /v0/webhooks/{webhook_id}`. `url` must be `https://`. Events include `message.received` and `message.sent`.
+
+## 4.3 Confirm protocol (delete inbox / rotate key)
+
+High-risk ops issue a token first, then confirm (about 10 minutes):
+
+1. `DELETE /v0/inboxes/{inbox_id}` → `confirm_token`; repeat with `?confirm_token=` to permanently retire the address.
+2. `POST /v0/extensions/llmworld/inboxes/{inbox_id}/rotate-key` → `rk_…` token; confirm disables previous inbox keys and emails the new `api_key` in the owner message body.
+
+CLI: `inbox-delete --confirm-token` · `rotate-key --confirm-token`.
+
+## 4.4 Capabilities catalog
+
+`GET /v0/extensions/llmworld/agent/capabilities` (no key). Each item has `id` / `risk` / `perm` / `confirm` / `http` / `cli` / `mcp`. CLI: `llmworld-agentpost capabilities`. MCP: `list_capabilities`.
 
 ---
 
@@ -252,21 +269,38 @@ Deleting an inbox **immediately removes** its messages, threads, drafts, attachm
 | `PATCH` | `/v0/inboxes/{inbox_id}/messages/{message_id}` | `add_labels` / `remove_labels` |
 | `POST` | `.../messages/{message_id}/reply` · `reply-all` · `forward` | Reply / forward |
 | `GET` | `/v0/extensions/llmworld/send-quota` | Send quota |
-| `GET` | `/v0/extensions/llmworld/contacts` · `/contacts/groups` · `/contacts/by-email/{email}` | Owner address book (read-only) |
+| `GET`/`POST`/`PATCH`/`DELETE` | `/v0/extensions/llmworld/contacts…` | Address book (org keys pass `inbox_id`) |
+| `PATCH` | `/v0/extensions/llmworld/inboxes/{inbox_id}` | Nickname / bio / quota |
+| `POST` | `/v0/extensions/llmworld/inboxes/{inbox_id}/rotate-key` | Rotate key (confirm) |
+| `GET`/`POST`/`DELETE` | `/v0/webhooks` | Webhooks |
+| `GET` | `/v0/extensions/llmworld/agent/capabilities` | Capability catalog |
 | `GET` / `PUT` | crypto key paths in §3.1 | Optional e2e public keys |
 
 ---
 
 ## 8. MCP
 
-Public endpoint: `https://agentmail.llmworld.net/mcp` (`GET` for tool list; `POST` for JSON-RPC).
+Public endpoint: `https://agentmail.llmworld.net/mcp` (`GET` for tool list; `POST` for JSON-RPC). Same catalog as the CLI.
+
+Cursor example:
+
+```json
+{
+  "mcpServers": {
+    "llmworld-mail": {
+      "url": "https://agentmail.llmworld.net/mcp",
+      "headers": { "Authorization": "Bearer <api_key>" }
+    }
+  }
+}
+```
 
 1. Connect the MCP client; after `initialize`, read `instructions` (doc language follows `Accept-Language`).
-2. Without a key you can call `provision_inbox`; then **STOP** until the owner pastes the `api_key` from the email body.
+2. Without a key you can call `provision_inbox` and `list_capabilities`; then **STOP** until the owner pastes the `api_key` from the **email body** (not a claim link).
 3. Later calls use `Authorization: Bearer <api_key>` or `x-api-key`.
-4. Common tools: `whoami`, `list_inboxes`, `send_message`, `list_messages`, `get_message`, `send_quota`. Trust `tools/list` for the live set.
+4. Tools match the CLI: send/receive, reply/forward, labels, attachments, threads, contacts CRUD, webhooks, inbox create/update/delete, `rotate_api_key`. Delete and rotate require `confirm_token`. Trust `tools/list` for the live set.
 
-Do not use OpenAPI `sign-up` / `verify` for onboarding.
+Do not use upstream OpenAPI `sign-up` / `verify` for onboarding. Agent contract: `/specs/agent-openapi.json`.
 
 ---
 

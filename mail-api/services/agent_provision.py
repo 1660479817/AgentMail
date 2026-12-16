@@ -5,9 +5,9 @@ Flow:
     → validate external email + quota + free local-part
     → create/reuse org bound to human_email (verified)
     → create inbox + API key + Mailu user
-    → email owner a one-time claim link + history
+    → email owner the full api_key in the message body (claim link kept as backup)
   GET /v0/agent/claim/{token}
-    → reveal api_key once
+    → reveal api_key once (compat / if email client truncated the body)
 """
 
 from __future__ import annotations
@@ -195,6 +195,7 @@ def _send_owner_email(
     human_email: str,
     inbox_email: str,
     display_name: Optional[str],
+    api_key: str,
     claim_url: str,
     claim_expires_at: str,
     history: list[dict[str, Any]],
@@ -209,13 +210,14 @@ def _send_owner_email(
         f"An Agent requested a mailbox bound to your address ({human_email}).\n\n"
         f"New mailbox: {inbox_email}\n"
         f"Display name: {display_name or '(none)'}\n\n"
-        f"Open this one-time link within {CLAIM_TTL_HOURS}h to view the API key "
-        f"(shown only once):\n{claim_url}\n"
-        f"Link expires: {claim_expires_at}\n\n"
+        f"API key (copy and paste to your Agent — store securely):\n{api_key}\n\n"
         f"Base URL: {PUBLIC_BASE}\n"
-        f"Auth header: Authorization: Bearer <api_key>\n\n"
+        f"Auth header: Authorization: Bearer <api_key>\n"
+        f"MCP: {PUBLIC_BASE}/mcp  (same Bearer / x-api-key)\n\n"
+        f"Backup one-time claim link (if the key above was truncated), "
+        f"expires {claim_expires_at}:\n{claim_url}\n\n"
         f"Your Agent mailboxes under this contact email:\n{hist_lines}\n\n"
-        f"If you did not expect this, ignore the email — do not open the claim link.\n"
+        f"If you did not expect this, ignore this email and do not share the key.\n"
     )
     build_and_send(
         from_addr=from_addr,
@@ -358,6 +360,7 @@ def provision_inbox(
             human_email=human_email,
             inbox_email=inbox_email,
             display_name=display_name,
+            api_key=raw_key,
             claim_url=claim_url,
             claim_expires_at=claim_expires,
             history=history,
@@ -393,8 +396,8 @@ def provision_inbox(
         "existing_inboxes": [h["email"] for h in history],
         "status": "provisioned",
         "message": (
-            f"Mailbox created. Credentials were emailed to {human_email}; "
-            "open the one-time claim link there and share the API key with the Agent."
+            f"Mailbox created. The full API key was emailed to {human_email}; "
+            "ask the owner to copy it from the email body and share it with the Agent."
         ),
     }
 

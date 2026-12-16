@@ -6,3 +6,4 @@ email-validator==2.2.0
 python-multipart==0.0.20
 websockets==14.1
 cryptography==44.0.0
+PyYAML==6.0.2

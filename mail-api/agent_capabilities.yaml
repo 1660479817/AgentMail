@@ -1,0 +1,224 @@
+# Agent capability catalog — CLI, MCP, and HTTP share these ids.
+# GET /v0/extensions/llmworld/agent/capabilities
+version: "0.2.0"
+base_url: https://agentmail.llmworld.net
+capabilities:
+  - id: provision_inbox
+    risk: medium
+    perm: null
+    confirm: false
+    http: { method: POST, path: /v0/agent/provision }
+    cli: { command: provision }
+    mcp: { name: provision_inbox }
+
+  - id: list_capabilities
+    risk: low
+    perm: null
+    confirm: false
+    http: { method: GET, path: /v0/extensions/llmworld/agent/capabilities }
+    cli: { command: capabilities }
+    mcp: { name: list_capabilities }
+
+  - id: whoami
+    risk: low
+    perm: null
+    confirm: false
+    http: { method: GET, path: /v0/auth/me }
+    cli: { command: whoami }
+    mcp: { name: whoami }
+
+  - id: list_inboxes
+    risk: low
+    perm: inbox_read
+    confirm: false
+    http: { method: GET, path: /v0/inboxes }
+    cli: { command: inboxes }
+    mcp: { name: list_inboxes }
+
+  - id: create_inbox
+    risk: medium
+    perm: inbox_create
+    confirm: false
+    http: { method: POST, path: /v0/inboxes }
+    cli: { command: inbox-create }
+    mcp: { name: create_inbox }
+
+  - id: update_inbox
+    risk: medium
+    perm: [inbox_update, quota_update]
+    confirm: false
+    http: { method: PATCH, path: "/v0/extensions/llmworld/inboxes/{inbox_id}" }
+    cli: { command: inbox-update }
+    mcp: { name: update_inbox }
+
+  - id: delete_inbox
+    risk: high
+    perm: inbox_delete
+    confirm: true
+    http: { method: DELETE, path: "/v0/inboxes/{inbox_id}" }
+    cli: { command: inbox-delete }
+    mcp: { name: delete_inbox }
+
+  - id: send_message
+    risk: medium
+    perm: message_send
+    confirm: false
+    http: { method: POST, path: "/v0/inboxes/{inbox_id}/messages/send" }
+    cli: { command: send }
+    mcp: { name: send_message }
+
+  - id: list_messages
+    risk: low
+    perm: message_read
+    confirm: false
+    http: { method: GET, path: "/v0/inboxes/{inbox_id}/messages" }
+    cli: { command: list }
+    mcp: { name: list_messages }
+
+  - id: get_message
+    risk: low
+    perm: message_read
+    confirm: false
+    http: { method: GET, path: "/v0/inboxes/{inbox_id}/messages/{message_id}" }
+    cli: { command: get }
+    mcp: { name: get_message }
+
+  - id: reply_message
+    risk: medium
+    perm: message_send
+    confirm: false
+    http: { method: POST, path: "/v0/inboxes/{inbox_id}/messages/{message_id}/reply" }
+    cli: { command: reply }
+    mcp: { name: reply_message }
+
+  - id: reply_all_message
+    risk: medium
+    perm: message_send
+    confirm: false
+    http: { method: POST, path: "/v0/inboxes/{inbox_id}/messages/{message_id}/reply-all" }
+    cli: { command: reply-all }
+    mcp: { name: reply_all_message }
+
+  - id: forward_message
+    risk: medium
+    perm: message_send
+    confirm: false
+    http: { method: POST, path: "/v0/inboxes/{inbox_id}/messages/{message_id}/forward" }
+    cli: { command: forward }
+    mcp: { name: forward_message }
+
+  - id: update_message_labels
+    risk: low
+    perm: message_update
+    confirm: false
+    http: { method: PATCH, path: "/v0/inboxes/{inbox_id}/messages/{message_id}" }
+    cli: { command: mark }
+    mcp: { name: update_message_labels }
+
+  - id: get_attachment
+    risk: low
+    perm: message_read
+    confirm: false
+    http:
+      method: GET
+      path: "/v0/inboxes/{inbox_id}/messages/{message_id}/attachments/{attachment_id}"
+    cli: { command: attachment }
+    mcp: { name: get_attachment }
+
+  - id: list_threads
+    risk: low
+    perm: message_read
+    confirm: false
+    http: { method: GET, path: "/v0/inboxes/{inbox_id}/threads" }
+    cli: { command: threads }
+    mcp: { name: list_threads }
+
+  - id: send_quota
+    risk: low
+    perm: inbox_read
+    confirm: false
+    http: { method: GET, path: /v0/extensions/llmworld/send-quota }
+    cli: { command: quota }
+    mcp: { name: send_quota }
+
+  - id: list_contact_groups
+    risk: low
+    perm: contact_read
+    confirm: false
+    http: { method: GET, path: /v0/extensions/llmworld/contacts/groups }
+    cli: { command: contacts groups }
+    mcp: { name: list_contact_groups }
+
+  - id: list_contacts
+    risk: low
+    perm: contact_read
+    confirm: false
+    http: { method: GET, path: /v0/extensions/llmworld/contacts }
+    cli: { command: contacts list }
+    mcp: { name: list_contacts }
+
+  - id: get_contact
+    risk: low
+    perm: contact_read
+    confirm: false
+    http: { method: GET, path: "/v0/extensions/llmworld/contacts/by-email/{email}" }
+    cli: { command: contacts get }
+    mcp: { name: get_contact }
+
+  - id: create_contact
+    risk: medium
+    perm: contact_write
+    confirm: false
+    http: { method: POST, path: /v0/extensions/llmworld/contacts }
+    cli: { command: contacts create }
+    mcp: { name: create_contact }
+
+  - id: update_contact
+    risk: medium
+    perm: contact_write
+    confirm: false
+    http: { method: PATCH, path: "/v0/extensions/llmworld/contacts/{contact_id}" }
+    cli: { command: contacts update }
+    mcp: { name: update_contact }
+
+  - id: delete_contact
+    risk: medium
+    perm: contact_write
+    confirm: false
+    http: { method: DELETE, path: "/v0/extensions/llmworld/contacts/{contact_id}" }
+    cli: { command: contacts delete }
+    mcp: { name: delete_contact }
+
+  - id: list_webhooks
+    risk: low
+    perm: webhook_read
+    confirm: false
+    http: { method: GET, path: /v0/webhooks }
+    cli: { command: webhooks list }
+    mcp: { name: list_webhooks }
+
+  - id: create_webhook
+    risk: medium
+    perm: webhook_create
+    confirm: false
+    http: { method: POST, path: /v0/webhooks }
+    cli: { command: webhooks create }
+    mcp: { name: create_webhook }
+
+  - id: delete_webhook
+    risk: high
+    perm: webhook_delete
+    confirm: false
+    http: { method: DELETE, path: "/v0/webhooks/{webhook_id}" }
+    cli: { command: webhooks delete }
+    mcp: { name: delete_webhook }
+
+  - id: rotate_api_key
+    risk: high
+    perm: api_key_create
+    confirm: true
+    http:
+      method: POST
+      path: "/v0/extensions/llmworld/inboxes/{inbox_id}/rotate-key"
+    cli: { command: rotate-key }
+    mcp: { name: rotate_api_key }

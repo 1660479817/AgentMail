@@ -14,6 +14,7 @@
 **/dist/
 **/__pycache__/
 compat/reports/
+compat/iso/.work/
 *.pem
 *.key
 

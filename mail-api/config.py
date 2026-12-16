@@ -54,7 +54,6 @@ def _load_env() -> dict[str, str]:
         "RETENTION_CLEANUP_INTERVAL_SEC",
         "INTERNAL_AUTH_SECRET",
         "MAIL_API_SECRET",
-        "OPS_ORG_IDS",
         "AT_REST_KEY",
         "AT_REST_ENCRYPTION",
         "SMTP_POLICY_ENABLED",
@@ -79,11 +78,3 @@ IMAP_REQUIRE_UNRESTRICTED_KEY = ENV.get("IMAP_REQUIRE_UNRESTRICTED_KEY", "0") no
 )
 INTERNAL_AUTH_SECRET = ENV.get("INTERNAL_AUTH_SECRET") or ENV.get("MAIL_API_SECRET") or ""
 INBOUND_SYNC_ENABLED = ENV.get("INBOUND_SYNC_ENABLED", "1") not in ("0", "false", "False")
-
-
-def ops_org_ids() -> set[str]:
-    """Organizations whose unrestricted keys may access /ops."""
-    raw = (ENV.get("OPS_ORG_IDS") or os.environ.get("OPS_ORG_IDS") or "").strip()
-    if raw:
-        return {x.strip() for x in raw.split(",") if x.strip()}
-    return {DEFAULT_ORG_ID, "org_llmworld"}

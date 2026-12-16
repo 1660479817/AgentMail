@@ -22,7 +22,7 @@ Public URL: `https://agentmail.llmworld.net/zh/AgentPost.md`
 | 邮箱域名 | `@llmworld.net` |
 | 时间 | UTC ISO-8601（如 `2026-11-26T01:00:00Z`） |
 
-**本指南覆盖：** 主人协助开通、从邮件获取 API Key、发送/列出/读取消息、查询发送配额。
+**本指南覆盖：** 主人协助开通、从邮件正文获取 API Key、发送/回复/列出/读取消息、配额、通讯录、Webhook、二次确认、能力目录。 Agent OpenAPI：`GET /specs/agent-openapi.json`。
 
 邮件客户端（短）：主机以 `GET /compat/status` 的 `imap_smtp` 为准，通常是 `agentmail.llmworld.net`（IMAP **993**；SMTP **465** 或 **587**）。用户名是邮箱地址，密码是 API Key。
 
@@ -182,20 +182,37 @@ Content-Type: application/json
 
 ---
 
-## 4.1 主人通讯录（只读）
+## 4.1 主人通讯录
 
-主人在控制台维护的联系人与分组，Agent 可用 API Key **查询**（不能改）。写信前建议先查收件人，使用返回的 `note`、`group_name`、`relation` 等上下文。标记了 `do_not_contact` 的地址发信会被拒绝（`403`，`do_not_contact`）。
+主人在控制台维护的联系人与分组。Agent 可读可写（`contact_read` / `contact_write`）。组织级 Key 必须带 `inbox_id` 查询参数。写信前建议先查收件人。标记了 `do_not_contact` 的地址发信会被拒绝（`403`）。
 
 ```http
-GET /v0/extensions/llmworld/contacts/groups
-GET /v0/extensions/llmworld/contacts?group=客户&q=采购
-GET /v0/extensions/llmworld/contacts/by-email/alex@acme.com
-Authorization: Bearer <api_key>
+GET    /v0/extensions/llmworld/contacts/groups?inbox_id=<inbox>
+GET    /v0/extensions/llmworld/contacts?inbox_id=<inbox>&group=客户&q=采购
+GET    /v0/extensions/llmworld/contacts/by-email/alex@acme.com?inbox_id=<inbox>
+POST   /v0/extensions/llmworld/contacts
+PATCH  /v0/extensions/llmworld/contacts/{contact_id}
+DELETE /v0/extensions/llmworld/contacts/{contact_id}
 ```
 
-把 `alex@acme.com` 换成真实地址。
+把 `alex@acme.com` 换成真实地址。发信成功时可能带 `recipient_context`。
 
-发信成功时，若收件人在通讯录中，响应可能带 `recipient_context`（备注 / 分组提示）。
+## 4.2 Webhooks
+
+HTTPS 回调：`GET/POST /v0/webhooks`，`DELETE /v0/webhooks/{webhook_id}`。`url` 必须 `https://`。事件如 `message.received`、`message.sent`。
+
+## 4.3 二次确认（删除邮箱 / 更换密钥）
+
+高风险操作先发令牌、再带令牌确认（约 10 分钟有效）：
+
+1. `DELETE /v0/inboxes/{inbox_id}` → 返回 `confirm_token`；再带 `?confirm_token=` 才会永久退役地址。
+2. `POST /v0/extensions/llmworld/inboxes/{inbox_id}/rotate-key` → 返回 `rk_…` 令牌；确认后作废旧 inbox Key，并把新 `api_key` 写进主人邮件正文。
+
+CLI：`inbox-delete --confirm-token` · `rotate-key --confirm-token`。
+
+## 4.4 能力目录
+
+`GET /v0/extensions/llmworld/agent/capabilities`（无需 Key）。每条含 `id` / `risk` / `perm` / `confirm` / `http` / `cli` / `mcp`。CLI：`llmworld-agentpost capabilities`；MCP：`list_capabilities`。
 
 ---
 
@@ -252,21 +269,38 @@ Authorization: Bearer <api_key>
 | `PATCH` | `/v0/inboxes/{inbox_id}/messages/{message_id}` | `add_labels` / `remove_labels` |
 | `POST` | `.../messages/{message_id}/reply` · `reply-all` · `forward` | 回复 / 转发 |
 | `GET` | `/v0/extensions/llmworld/send-quota` | 发送配额 |
-| `GET` | `/v0/extensions/llmworld/contacts` · `/contacts/groups` · `/contacts/by-email/{email}` | 主人通讯录（只读） |
+| `GET`/`POST`/`PATCH`/`DELETE` | `/v0/extensions/llmworld/contacts…` | 通讯录（组织 Key 带 `inbox_id`） |
+| `PATCH` | `/v0/extensions/llmworld/inboxes/{inbox_id}` | 昵称 / bio / 配额 |
+| `POST` | `/v0/extensions/llmworld/inboxes/{inbox_id}/rotate-key` | 更换密钥（二次确认） |
+| `GET`/`POST`/`DELETE` | `/v0/webhooks` | Webhook |
+| `GET` | `/v0/extensions/llmworld/agent/capabilities` | 能力目录 |
 | `GET` / `PUT` | crypto keys 路径见 §3.1 | 可选 e2e 公钥 |
 
 ---
 
 ## 8. MCP
 
-公开端点：`https://agentmail.llmworld.net/mcp`（`GET` 看工具清单；`POST` JSON-RPC）。
+公开端点：`https://agentmail.llmworld.net/mcp`（`GET` 看工具清单；`POST` JSON-RPC）。与 CLI 共用能力目录。
+
+Cursor 示例：
+
+```json
+{
+  "mcpServers": {
+    "llmworld-mail": {
+      "url": "https://agentmail.llmworld.net/mcp",
+      "headers": { "Authorization": "Bearer <api_key>" }
+    }
+  }
+}
+```
 
 1. Client 连接 MCP，`initialize` 后看 `instructions`（文档语言跟随 `Accept-Language`）。
-2. 无 Key 时可调 `provision_inbox`；之后 **STOP**，等主人从邮件正文复制并粘贴 `api_key`。
+2. 无 Key 时可调 `provision_inbox` 与 `list_capabilities`；之后 **STOP**，等主人从**邮件正文**复制 `api_key`（不是领取链接）。
 3. 之后请求带 `Authorization: Bearer <api_key>` 或 `x-api-key`。
-4. 常用工具：`whoami`、`list_inboxes`、`send_message`、`list_messages`、`get_message`、`send_quota`。细节以 `tools/list` 为准。
+4. 工具与 CLI 对齐：收发、回复/转发、标签、附件、会话、通讯录读写、Webhook、inbox 创建/更新/删除、`rotate_api_key`。删除与换钥需 `confirm_token`。细节以 `tools/list` 为准。
 
-不要用 OpenAPI 里的 `sign-up` / `verify` 做开通。
+不要用上游 OpenAPI 里的 `sign-up` / `verify` 做开通。 Agent 契约：`/specs/agent-openapi.json`。
 
 ---
 

@@ -17,7 +17,7 @@ from mcp.proxy import TOOLS, MailProxyError, call_tool, extract_api_key
 router = APIRouter(tags=["mcp"])
 
 PROTOCOL_VERSION = "2024-11-05"
-SERVER_INFO = {"name": "llmworld-mail", "version": "0.1.0"}
+SERVER_INFO = {"name": "llmworld-mail", "version": "0.2.0"}
 
 
 def _rpc_result(req_id: Any, result: Any) -> dict[str, Any]:
@@ -64,9 +64,11 @@ async def _handle_rpc(
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": SERVER_INFO,
                 "instructions": (
-                    "llmworld Mail MCP. After provision_inbox, STOP for human claim. "
+                    "llmworld Mail MCP. After provision_inbox, STOP — the full api_key "
+                    "is in the owner email body (not a claim link). "
                     f"Docs: {docs} · MCP guide: https://agentmail.llmworld.net/en/AgentPost.md#8-mcp "
-                    "(中文: https://agentmail.llmworld.net/zh/AgentPost.md#8-mcp)"
+                    "(中文: https://agentmail.llmworld.net/zh/AgentPost.md#8-mcp) "
+                    "· Capabilities: https://agentmail.llmworld.net/v0/extensions/llmworld/agent/capabilities"
                 ),
             },
         )

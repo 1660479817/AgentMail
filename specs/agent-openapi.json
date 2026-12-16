@@ -1,0 +1,550 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "llmworld AgentPost (agent subset)",
+    "version": "0.2.0",
+    "description": "Agent-facing subset of https://agentmail.llmworld.net. Prefer this over /specs/openapi.json (upstream snapshot). After POST /v0/agent/provision, the full api_key is in the owner email body — not the JSON response."
+  },
+  "servers": [{ "url": "https://agentmail.llmworld.net" }],
+  "security": [{ "BearerAuth": [] }],
+  "tags": [
+    { "name": "provision" },
+    { "name": "auth" },
+    { "name": "inboxes" },
+    { "name": "messages" },
+    { "name": "extensions" },
+    { "name": "webhooks" }
+  ],
+  "paths": {
+    "/v0/agent/provision": {
+      "post": {
+        "tags": ["provision"],
+        "security": [],
+        "summary": "Create @llmworld.net inbox; email api_key to human_email",
+        "operationId": "provisionInbox",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["human_email", "username"],
+                "properties": {
+                  "human_email": { "type": "string" },
+                  "username": { "type": "string" },
+                  "display_name": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Created (api_key not in body)" }
+        }
+      }
+    },
+    "/v0/auth/me": {
+      "get": {
+        "tags": ["auth"],
+        "summary": "Current identity",
+        "operationId": "authMe",
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/v0/inboxes": {
+      "get": {
+        "tags": ["inboxes"],
+        "summary": "List inboxes",
+        "operationId": "listInboxes",
+        "responses": { "200": { "description": "OK" } }
+      },
+      "post": {
+        "tags": ["inboxes"],
+        "summary": "Create inbox (org key)",
+        "operationId": "createInbox",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "username": { "type": "string" },
+                  "display_name": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "Created" } }
+      }
+    },
+    "/v0/inboxes/{inbox_id}": {
+      "parameters": [
+        {
+          "name": "inbox_id",
+          "in": "path",
+          "required": true,
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "tags": ["inboxes"],
+        "summary": "Get inbox",
+        "operationId": "getInbox",
+        "responses": { "200": { "description": "OK" } }
+      },
+      "delete": {
+        "tags": ["inboxes"],
+        "summary": "Two-step delete; pass confirm_token to retire",
+        "operationId": "deleteInbox",
+        "parameters": [
+          {
+            "name": "confirm_token",
+            "in": "query",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "Token issued" },
+          "204": { "description": "Deleted" }
+        }
+      }
+    },
+    "/v0/inboxes/{inbox_id}/messages/send": {
+      "post": {
+        "tags": ["messages"],
+        "summary": "Send a message",
+        "operationId": "sendMessage",
+        "parameters": [
+          {
+            "name": "inbox_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["to"],
+                "properties": {
+                  "to": {
+                    "oneOf": [
+                      { "type": "string" },
+                      { "type": "array", "items": { "type": "string" } }
+                    ]
+                  },
+                  "subject": { "type": "string" },
+                  "text": { "type": "string" },
+                  "html": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "Accepted" } }
+      }
+    },
+    "/v0/inboxes/{inbox_id}/messages": {
+      "get": {
+        "tags": ["messages"],
+        "summary": "List messages",
+        "operationId": "listMessages",
+        "parameters": [
+          {
+            "name": "inbox_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          { "name": "limit", "in": "query", "schema": { "type": "integer" } },
+          { "name": "labels", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/v0/inboxes/{inbox_id}/messages/{message_id}": {
+      "parameters": [
+        {
+          "name": "inbox_id",
+          "in": "path",
+          "required": true,
+          "schema": { "type": "string" }
+        },
+        {
+          "name": "message_id",
+          "in": "path",
+          "required": true,
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "tags": ["messages"],
+        "summary": "Get message",
+        "operationId": "getMessage",
+        "responses": { "200": { "description": "OK" } }
+      },
+      "patch": {
+        "tags": ["messages"],
+        "summary": "Update labels (add_labels / remove_labels)",
+        "operationId": "updateMessageLabels",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "add_labels": { "type": "array", "items": { "type": "string" } },
+                  "remove_labels": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/v0/inboxes/{inbox_id}/messages/{message_id}/reply": {
+      "post": {
+        "tags": ["messages"],
+        "summary": "Reply",
+        "operationId": "replyMessage",
+        "parameters": [
+          {
+            "name": "inbox_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": { "type": "string" },
+                  "html": { "type": "string" },
+                  "reply_all": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "Sent" } }
+      }
+    },
+    "/v0/inboxes/{inbox_id}/messages/{message_id}/reply-all": {
+      "post": {
+        "tags": ["messages"],
+        "summary": "Reply-all",
+        "operationId": "replyAllMessage",
+        "parameters": [
+          {
+            "name": "inbox_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": { "201": { "description": "Sent" } }
+      }
+    },
+    "/v0/inboxes/{inbox_id}/messages/{message_id}/forward": {
+      "post": {
+        "tags": ["messages"],
+        "summary": "Forward",
+        "operationId": "forwardMessage",
+        "parameters": [
+          {
+            "name": "inbox_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["to"],
+                "properties": {
+                  "to": {
+                    "oneOf": [
+                      { "type": "string" },
+                      { "type": "array", "items": { "type": "string" } }
+                    ]
+                  },
+                  "subject": { "type": "string" },
+                  "text": { "type": "string" },
+                  "html": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "Sent" } }
+      }
+    },
+    "/v0/extensions/llmworld/send-quota": {
+      "get": {
+        "tags": ["extensions"],
+        "summary": "Send quota",
+        "operationId": "sendQuota",
+        "parameters": [
+          {
+            "name": "inbox_id",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/v0/extensions/llmworld/agent/capabilities": {
+      "get": {
+        "tags": ["extensions"],
+        "security": [],
+        "summary": "CLI/MCP/HTTP capability catalog",
+        "operationId": "listCapabilities",
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/v0/extensions/llmworld/inboxes/{inbox_id}": {
+      "patch": {
+        "tags": ["extensions"],
+        "summary": "Update display_name/bio (inbox_update) or quota (quota_update)",
+        "operationId": "patchAgentInbox",
+        "parameters": [
+          {
+            "name": "inbox_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "display_name": { "type": "string" },
+                  "bio": { "type": "string" },
+                  "daily_send_limit": { "type": "integer" },
+                  "storage_quota_bytes": { "type": "integer" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/v0/extensions/llmworld/inboxes/{inbox_id}/rotate-key": {
+      "post": {
+        "tags": ["extensions"],
+        "summary": "Two-step rotate; confirm_token prefix rk_",
+        "operationId": "rotateInboxKey",
+        "parameters": [
+          {
+            "name": "inbox_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "confirm_token",
+            "in": "query",
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": { "confirm_token": { "type": "string" } }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Token or rotated" } }
+      }
+    },
+    "/v0/extensions/llmworld/contacts": {
+      "get": {
+        "tags": ["extensions"],
+        "summary": "List contacts (org keys: inbox_id)",
+        "operationId": "listContacts",
+        "parameters": [
+          { "name": "inbox_id", "in": "query", "schema": { "type": "string" } },
+          { "name": "group", "in": "query", "schema": { "type": "string" } },
+          { "name": "q", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "OK" } }
+      },
+      "post": {
+        "tags": ["extensions"],
+        "summary": "Create contact",
+        "operationId": "createContact",
+        "parameters": [
+          { "name": "inbox_id", "in": "query", "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email"],
+                "properties": {
+                  "email": { "type": "string" },
+                  "inbox_id": { "type": "string" },
+                  "display_name": { "type": "string" },
+                  "note": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "Created" } }
+      }
+    },
+    "/v0/extensions/llmworld/contacts/groups": {
+      "get": {
+        "tags": ["extensions"],
+        "summary": "List contact groups",
+        "operationId": "listContactGroups",
+        "parameters": [
+          { "name": "inbox_id", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/v0/extensions/llmworld/contacts/by-email/{email}": {
+      "get": {
+        "tags": ["extensions"],
+        "summary": "Get contact by email",
+        "operationId": "getContactByEmail",
+        "parameters": [
+          {
+            "name": "email",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          { "name": "inbox_id", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/v0/extensions/llmworld/contacts/{contact_id}": {
+      "parameters": [
+        {
+          "name": "contact_id",
+          "in": "path",
+          "required": true,
+          "schema": { "type": "string" }
+        },
+        { "name": "inbox_id", "in": "query", "schema": { "type": "string" } }
+      ],
+      "patch": {
+        "tags": ["extensions"],
+        "summary": "Update contact",
+        "operationId": "updateContact",
+        "responses": { "200": { "description": "OK" } }
+      },
+      "delete": {
+        "tags": ["extensions"],
+        "summary": "Hide contact",
+        "operationId": "deleteContact",
+        "responses": { "200": { "description": "Hidden" } }
+      }
+    },
+    "/v0/webhooks": {
+      "get": {
+        "tags": ["webhooks"],
+        "summary": "List webhooks",
+        "operationId": "listWebhooks",
+        "responses": { "200": { "description": "OK" } }
+      },
+      "post": {
+        "tags": ["webhooks"],
+        "summary": "Create HTTPS webhook",
+        "operationId": "createWebhook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["url"],
+                "properties": {
+                  "url": { "type": "string" },
+                  "event_types": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                  },
+                  "inbox_ids": { "type": "array", "items": { "type": "string" } }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "Created" } }
+      }
+    },
+    "/v0/webhooks/{webhook_id}": {
+      "delete": {
+        "tags": ["webhooks"],
+        "summary": "Delete webhook",
+        "operationId": "deleteWebhook",
+        "parameters": [
+          {
+            "name": "webhook_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": { "204": { "description": "Deleted" } }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": { "type": "http", "scheme": "bearer" }
+    }
+  }
+}

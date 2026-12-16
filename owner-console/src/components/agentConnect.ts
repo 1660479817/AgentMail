@@ -189,11 +189,14 @@ export function agentConnectPrompt(opts: {
     else lines.push('主人邮箱：先向我要真实外部邮箱（禁止 @llmworld.net / 占位邮箱）')
     if (inbox) lines.push(`Agent 邮箱：${inbox}`)
     lines.push('')
+    lines.push(`MCP：${agentConnectBaseUrl(opts.baseUrl)}/mcp`)
+    lines.push('请求头：Authorization: Bearer <api_key>（Cursor mcpServers.llmworld-mail.url + headers）')
+    lines.push('')
     if (apiKey) {
       lines.push(`API Key：${apiKey}`)
       lines.push('用 config set-key 或 AGENTPOST_API_KEY 保存后按指南操作。')
     } else {
-      lines.push('开通后先停住：等我从邮件正文里的 API Key 交给你，保存后再按指南继续。')
+      lines.push('开通后先停住：等我从邮件正文里的 API Key 交给你（不是领取链接），保存后再按指南继续。')
     }
     return lines.join('\n')
   }
@@ -208,11 +211,14 @@ export function agentConnectPrompt(opts: {
   else lines.push('Owner email: ask me for a real external address (not @llmworld.net / no placeholders)')
   if (inbox) lines.push(`Agent mailbox: ${inbox}`)
   lines.push('')
+  lines.push(`MCP: ${agentConnectBaseUrl(opts.baseUrl)}/mcp`)
+  lines.push('Header: Authorization: Bearer <api_key> (Cursor mcpServers.llmworld-mail.url + headers)')
+  lines.push('')
   if (apiKey) {
     lines.push(`API key: ${apiKey}`)
     lines.push('Save with config set-key or AGENTPOST_API_KEY, then follow the guide.')
   } else {
-    lines.push('After provision, stop: I will paste the API key from the email body; save it, then continue.')
+    lines.push('After provision, stop: I will paste the API key from the email body (not a claim link); save it, then continue.')
   }
   return lines.join('\n')
 }

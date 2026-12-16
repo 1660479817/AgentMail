@@ -1,8 +1,0 @@
-services:
-  ops-console:
-    build: .
-    image: llmworld-ops-console:latest
-    ports:
-      # 仅本机；公网经华为 Nginx /ops/ 反代
-      - "127.0.0.1:8090:80"
-    restart: unless-stopped

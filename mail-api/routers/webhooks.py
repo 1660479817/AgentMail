@@ -69,7 +69,7 @@ def _create(store, auth, body: WebhookBody, *, inbox_id=None, workspace_id=None,
                 (auth.user_id, body.client_id),
             ).fetchone()
             if ex:
-                return webhook_out(ex)
+                return webhook_out(ex, include_token=polling)
         c.execute(
             "INSERT INTO webhooks(webhook_id,user_id,workspace_id,inbox_id,url,secret,event_types_json,"
             "workspace_ids_json,inbox_ids_json,headers_json,enabled,client_id,is_polling,created_at,updated_at)"
@@ -93,7 +93,7 @@ def _create(store, auth, body: WebhookBody, *, inbox_id=None, workspace_id=None,
             ),
         )
         row = c.execute("SELECT * FROM webhooks WHERE webhook_id=?", (wid,)).fetchone()
-    return webhook_out(row, include_token=polling)
+    return webhook_out(row, include_token=polling, include_secret=True)
 
 
 def _list(store, auth, *, inbox_id=None, workspace_id=None, polling=False):

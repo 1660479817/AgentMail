@@ -55,9 +55,9 @@ const ROUTES: Route[] = ROUTE_PAIRS.filter(([i, j]) => i >= 0 && j >= 0).map(
   }),
 )
 
-const DRAW_MS = 2200
-const HOLD_MS = 650
-const FADE_MS = 450
+const DRAW_MS = 3600
+const HOLD_MS = 1100
+const FADE_MS = 700
 
 export function LoginEarthScene() {
   const [ready, setReady] = useState(false)
@@ -112,7 +112,7 @@ export function LoginEarthScene() {
   const activeRoute = ROUTES[active]
 
   return (
-    <div className="absolute inset-0 overflow-hidden bg-[#0d0d0d]">
+    <div className="absolute inset-0 overflow-hidden bg-transparent">
       <style>{`
         @keyframes world-map-zoom {
           0% { transform: scale(1.03); }
@@ -127,10 +127,10 @@ export function LoginEarthScene() {
         }
       `}</style>
 
-      <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-55">
-        {/* 同一 2:1 画框：图与 SVG 坐标严格对齐；整体压暗作氛围 */}
+      {/* 地图整体偏右，给左侧 Hero CTA 留空，避免高亮点贴着按钮 */}
+      <div className="pointer-events-none absolute inset-0 flex items-center justify-end opacity-100 md:pl-[18%]">
         <div
-          className={`relative aspect-[2/1] h-[min(90vh,760px)] w-auto max-w-[96vw] ${
+          className={`relative aspect-[2/1] h-[min(92vh,820px)] w-auto max-w-[98vw] translate-x-[4%] md:translate-x-[6%] ${
             ready ? 'login-map-frame' : 'login-map-frame-idle'
           }`}
         >
@@ -141,11 +141,11 @@ export function LoginEarthScene() {
             draggable={false}
             className="absolute inset-0 h-full w-full select-none object-fill"
             style={{
-              opacity: 0.75,
+              opacity: 0.92,
               WebkitMaskImage:
-                'radial-gradient(ellipse 78% 70% at 50% 48%, #000 35%, transparent 78%)',
+                'radial-gradient(ellipse 88% 82% at 58% 48%, #000 48%, transparent 88%)',
               maskImage:
-                'radial-gradient(ellipse 78% 70% at 50% 48%, #000 35%, transparent 78%)',
+                'radial-gradient(ellipse 88% 82% at 58% 48%, #000 48%, transparent 88%)',
             }}
           />
 
@@ -154,12 +154,13 @@ export function LoginEarthScene() {
             preserveAspectRatio="none"
             className="absolute inset-0 z-10 h-full w-full select-none"
             aria-hidden
+            style={{ opacity: 0.42 }}
           >
             <defs>
               <linearGradient id="login-map-line" x1="0%" y1="0%" x2="100%" y2="0%">
                 <stop offset="0%" stopColor="white" stopOpacity="0" />
-                <stop offset="5%" stopColor="#38bdf8" stopOpacity="1" />
-                <stop offset="95%" stopColor="#38bdf8" stopOpacity="1" />
+                <stop offset="5%" stopColor="#38bdf8" stopOpacity="0.55" />
+                <stop offset="95%" stopColor="#38bdf8" stopOpacity="0.55" />
                 <stop offset="100%" stopColor="white" stopOpacity="0" />
               </linearGradient>
             </defs>
@@ -171,8 +172,8 @@ export function LoginEarthScene() {
                 pathLength={1}
                 fill="none"
                 stroke="url(#login-map-line)"
-                strokeWidth="1.8"
-                strokeOpacity="0.85"
+                strokeWidth="1.15"
+                strokeOpacity="0.45"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 style={{
@@ -200,25 +201,25 @@ export function LoginEarthScene() {
 
             {HUBS.map((h, i) => (
               <g key={h.name}>
-                <circle cx={h.x} cy={h.y} r="2" fill="#38bdf8" opacity="0.5">
+                <circle cx={h.x} cy={h.y} r="1.6" fill="#38bdf8" opacity="0.28">
                   <animate
                     attributeName="r"
-                    from="2"
-                    to="8"
-                    dur="1.5s"
+                    from="1.6"
+                    to="5"
+                    dur="2s"
                     begin={`${(i * 0.13).toFixed(2)}s`}
                     repeatCount="indefinite"
                   />
                   <animate
                     attributeName="opacity"
-                    from="0.5"
+                    from="0.28"
                     to="0"
-                    dur="1.5s"
+                    dur="2s"
                     begin={`${(i * 0.13).toFixed(2)}s`}
                     repeatCount="indefinite"
                   />
                 </circle>
-                <circle cx={h.x} cy={h.y} r="2" fill="#38bdf8" />
+                <circle cx={h.x} cy={h.y} r="1.6" fill="#38bdf8" opacity="0.55" />
               </g>
             ))}
           </svg>
@@ -254,16 +255,16 @@ function FlightEnvelope({
   }, [flightId, path])
 
   return (
-    <g opacity="0.92">
-      <circle cx="0" cy="0" r="6" fill="#38bdf8" opacity="0.14" />
-      <g transform="translate(-5 -3.5)">
+    <g opacity="0.4">
+      <circle cx="0" cy="0" r="4.5" fill="#38bdf8" opacity="0.12" />
+      <g transform="translate(-3.6 -2.5) scale(0.72)">
         <rect
           x="0.4"
           y="0.7"
           width="9.2"
           height="6.4"
           rx="0.9"
-          fill="rgba(224,242,254,0.9)"
+          fill="rgba(224,242,254,0.75)"
           stroke="#38bdf8"
           strokeWidth="0.85"
         />

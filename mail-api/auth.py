@@ -19,10 +19,28 @@ def hash_token(token: str) -> str:
 
 
 def mint_token() -> tuple[str, str, str]:
-    """Returns (plaintext, hash, prefix)."""
-    raw = "am_" + secrets.token_urlsafe(32)
-    prefix = raw[:10]
+    """Returns (plaintext, hash, prefix). Prefix is a stable UI hint (sk- + 4)."""
+    raw = "sk-" + secrets.token_urlsafe(32)
+    prefix = raw[:7]  # sk-xxxx
     return raw, hash_token(raw), prefix
+
+
+def mask_api_key(raw: str) -> str:
+    """Display form: sk-xxxx****yyyy (first/last 4 of the secret body)."""
+    key = (raw or "").strip()
+    if not key:
+        return "sk-****"
+    body = key
+    for p in ("sk-", "am_", "ak_", "llm_"):
+        if body.startswith(p):
+            body = body[len(p) :]
+            break
+    if len(body) <= 8:
+        if len(body) <= 2:
+            return "sk-****"
+        half = max(1, len(body) // 2)
+        return f"sk-{body[:half]}****{body[-half:]}"
+    return f"sk-{body[:4]}****{body[-4:]}"
 
 
 @dataclass

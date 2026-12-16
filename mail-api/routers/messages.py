@@ -9,10 +9,11 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
+from access import require_owned_inbox
 from auth import AuthContext, require_auth
 from db import QuotaError, Store
 from errors import raise_error
-from idempotency import get_idempotency_key, hash_body, lookup, remember
+from idempotency import get_idempotency_key, guard, hash_body, lookup, remember
 from serializers import (
     as_list,
     get_inbox,
@@ -97,13 +98,13 @@ def _store(request: Request) -> Store:
 
 
 def _require_active_inbox(store: Store, auth: AuthContext, inbox_id: str):
-    row = get_inbox(store, inbox_id)
-    if not row or row["user_id"] != auth.user_id:
-        raise_error(404, "not_found", "inbox not found", code="inbox_not_found")
-    auth.assert_inbox(row["inbox_id"])
-    if row["status"] == "deactivated":
-        raise_error(403, "inbox_deactivated", "inbox is deactivated", code="inbox_deactivated")
-    return row
+    """Owned inbox that may still send (not deactivated)."""
+    return require_owned_inbox(store, auth, inbox_id, require_active=True)
+
+
+def _require_readable_inbox(store: Store, auth: AuthContext, inbox_id: str):
+    """Owned inbox for read/update/delete (deactivated still readable)."""
+    return require_owned_inbox(store, auth, inbox_id, require_active=False)
 
 
 def _send_limits(store: Store, user_id: str, inbox_row=None) -> dict:
@@ -212,6 +213,18 @@ def _persist_outbound(
             "inbox has no SMTP credentials; recreate inbox or set mailbox password",
             code="smtp_unconfigured",
         )
+    # Reserve quota before SMTP so concurrent sends cannot overshoot the daily cap.
+    all_rcpt = list(to) + list(cc or []) + list(bcc or [])
+    limits = _send_limits(store, inbox["user_id"], inbox)
+    try:
+        store.consume_send_quota(
+            inbox["inbox_id"],
+            [r.lower() for r in all_rcpt],
+            limits["daily_send_limit"],
+            limits["daily_new_recipients"],
+        )
+    except QuotaError as e:
+        raise_error(429, e.code, e.message, code=e.code)
     try:
         send_mid = build_and_send(
             from_addr=inbox["email"],
@@ -232,6 +245,10 @@ def _persist_outbound(
             raise_on_error=True,
         )
     except Exception as e:
+        try:
+            store.refund_send_quota(inbox["inbox_id"], [r.lower() for r in all_rcpt])
+        except Exception:
+            pass
         raise_error(
             502,
             "smtp_error",
@@ -239,19 +256,6 @@ def _persist_outbound(
             code="smtp_error",
             fix="Retry later; if it persists, check mailbox status or contact support",
         )
-    # Count after MTA accept so SMTP policy + API share the same pre-consume view.
-    all_rcpt = list(to) + list(cc or []) + list(bcc or [])
-    limits = _send_limits(store, inbox["user_id"], inbox)
-    try:
-        store.consume_send_quota(
-            inbox["inbox_id"],
-            [r.lower() for r in all_rcpt],
-            limits["daily_send_limit"],
-            limits["daily_new_recipients"],
-        )
-    except QuotaError:
-        # Race / SMTP already accepted — still persist for visibility.
-        pass
     message_id = send_mid or mid
     ext_mid = message_id if str(message_id).startswith("<") else f"<{message_id}>"
     prev = preview(text, html)
@@ -430,140 +434,141 @@ async def send_message(
     auth.require("message_send")
     inbox_id = unquote(inbox_id)
     store = _store(request)
-    idem = get_idempotency_key(request)
-    scope = f"send:{inbox_id}"
-    req_hash = hash_body(body.model_dump(mode="json"))
-    if idem:
-        cached = lookup(store, scope, idem, body_hash=req_hash)
-        if cached:
-            return cached
-
+    # Auth + ownership before idempotency cache lookup (prevents cross-tenant cache reads).
     inbox = _require_active_inbox(store, auth, inbox_id)
-    to = [normalize_recipient(x) for x in as_list(body.to)]
-    cc = [normalize_recipient(x) for x in (as_list(body.cc) if body.cc is not None else [])]
-    bcc = [normalize_recipient(x) for x in (as_list(body.bcc) if body.bcc is not None else [])]
-    all_rcpt = to + cc + bcc
-    if not to:
-        raise_error(422, "validation_error", "to is required", code="validation_error")
-    for path_name, addrs in (("to", to), ("cc", cc), ("bcc", bcc)):
-        bad = validate_recipients(
-            addrs, path=path_name, check_deliverability=True
-        )
-        if bad:
-            code, msg, errors = bad
-            raise_error(
-                422,
-                "validation_error",
-                msg,
-                code=code,
-                fix="Use a real deliverable address (not example.com / .invalid)",
-                extra={"errors": errors},
-            )
-    if len(all_rcpt) > MAX_RECIPIENTS:
-        raise_error(
-            422,
-            "validation_error",
-            f"max {MAX_RECIPIENTS} recipients",
-            code="too_many_recipients",
-        )
-    _assert_attachments(body.attachments)
-    crypto_mode = (body.crypto_mode or "plain").strip().lower()
-    if crypto_mode not in ("plain", "e2e"):
-        raise_error(
-            422,
-            "validation_error",
-            "crypto_mode must be plain|e2e",
-            code="validation_error",
-        )
-    if crypto_mode == "e2e":
-        from services.crypto_keys import assert_e2e_send
+    idem = get_idempotency_key(request)
+    scope = f"send:{auth.user_id}:{inbox['inbox_id']}"
+    req_hash = hash_body(body.model_dump(mode="json"))
 
-        assert_e2e_send(
-            store,
-            text=body.text,
-            html=body.html,
-            to=to,
-            cc=cc,
-            bcc=bcc,
-        )
-    extra_headers: dict[str, str] = {}
-    if body.cold_outreach:
-        if len(to) != 1 or cc or bcc:
-            raise_error(
-                422,
-                "validation_error",
-                "cold_outreach requires exactly one recipient",
-                code="cold_outreach_one_to_one",
+    async def _do_send():
+        if idem:
+            cached = lookup(store, scope, idem, body_hash=req_hash)
+            if cached:
+                return cached
+
+        to = [normalize_recipient(x) for x in as_list(body.to)]
+        cc = [normalize_recipient(x) for x in (as_list(body.cc) if body.cc is not None else [])]
+        bcc = [normalize_recipient(x) for x in (as_list(body.bcc) if body.bcc is not None else [])]
+        all_rcpt = to + cc + bcc
+        if not to:
+            raise_error(422, "validation_error", "to is required", code="validation_error")
+        for path_name, addrs in (("to", to), ("cc", cc), ("bcc", bcc)):
+            bad = validate_recipients(
+                addrs, path=path_name, check_deliverability=True
             )
-        if not body.list_unsubscribe:
+            if bad:
+                code, msg, errors = bad
+                raise_error(
+                    422,
+                    "validation_error",
+                    msg,
+                    code=code,
+                    fix="Use a real deliverable address (not example.com / .invalid)",
+                    extra={"errors": errors},
+                )
+        if len(all_rcpt) > MAX_RECIPIENTS:
             raise_error(
                 422,
                 "validation_error",
-                "list_unsubscribe required for cold_outreach",
+                f"max {MAX_RECIPIENTS} recipients",
+                code="too_many_recipients",
+            )
+        _assert_attachments(body.attachments)
+        crypto_mode = (body.crypto_mode or "plain").strip().lower()
+        if crypto_mode not in ("plain", "e2e"):
+            raise_error(
+                422,
+                "validation_error",
+                "crypto_mode must be plain|e2e",
                 code="validation_error",
             )
-        extra_headers["List-Unsubscribe"] = body.list_unsubscribe
-        if body.list_unsubscribe.startswith("http"):
-            extra_headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+        if crypto_mode == "e2e":
+            from services.crypto_keys import assert_e2e_send
 
-    limits = _send_limits(store, auth.user_id, inbox)
-    try:
-        store.check_send_quota(
-            inbox["inbox_id"],
-            [r.lower() for r in all_rcpt],
-            limits["daily_send_limit"],
-            limits["daily_new_recipients"],
+            assert_e2e_send(
+                store,
+                text=body.text,
+                html=body.html,
+                to=to,
+                cc=cc,
+                bcc=bcc,
+            )
+        extra_headers: dict[str, str] = {}
+        if body.cold_outreach:
+            if len(to) != 1 or cc or bcc:
+                raise_error(
+                    422,
+                    "validation_error",
+                    "cold_outreach requires exactly one recipient",
+                    code="cold_outreach_one_to_one",
+                )
+            if not body.list_unsubscribe:
+                raise_error(
+                    422,
+                    "validation_error",
+                    "list_unsubscribe required for cold_outreach",
+                    code="validation_error",
+                )
+            extra_headers["List-Unsubscribe"] = body.list_unsubscribe
+            if body.list_unsubscribe.startswith("http"):
+                extra_headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+
+        # list allow/block (org+inbox) — apply to to/cc/bcc
+        with store.conn() as c:
+            blocked = {
+                r["entry"].lower()
+                for r in c.execute(
+                    "SELECT entry FROM list_entries WHERE list_type='block' AND direction='outbound' "
+                    "AND user_id=? AND (inbox_id IS NULL OR inbox_id=? COLLATE NOCASE)",
+                    (auth.user_id, inbox["inbox_id"]),
+                ).fetchall()
+            }
+        to = [r for r in to if r.lower() not in blocked]
+        cc = [r for r in cc if r.lower() not in blocked]
+        bcc = [r for r in bcc if r.lower() not in blocked]
+        if not to and not cc and not bcc:
+            raise_error(403, "forbidden", "all recipients blocked", code="all_recipients_suppressed")
+        if not to:
+            raise_error(403, "forbidden", "all To recipients blocked", code="all_recipients_suppressed")
+
+        sig = json.loads(inbox["signature_json"] or "null") if inbox["signature_json"] else None
+        text = body.text or ""
+        html = body.html
+        # Never mutate client-sealed e2e ciphertext (signature / open-tracking would break it).
+        if crypto_mode != "e2e" and sig and isinstance(sig, dict):
+            if sig.get("text") and (sig["text"] not in text):
+                text = f"{text}\n\n{sig['text']}"
+            if html and sig.get("html") and sig["html"] not in html:
+                html = f"{html}<br/><br/>{sig['html']}"
+
+        # SMTP AUTH callbacks hit /internal/smtp/check on this same process — must not
+        # block the event loop or AUTH deadlocks into 454 Temporary authentication failure.
+        out = await asyncio.to_thread(
+            _persist_outbound,
+            store,
+            inbox=inbox,
+            to=to,
+            subject=body.subject or "",
+            text=text,
+            html=html,
+            cc=cc,
+            bcc=bcc,
+            reply_to=as_list(body.reply_to) if body.reply_to is not None else None,
+            labels=body.labels,
+            attachments=body.attachments,
+            track_opens=bool(body.track_opens) if crypto_mode != "e2e" else False,
+            extra_headers=extra_headers or None,
+            e2e=(crypto_mode == "e2e"),
         )
-    except QuotaError as e:
-        raise_error(429, e.code, e.message, code=e.code)
+        if idem:
+            remember(store, scope, idem, 201, out, body_hash=req_hash)
+        return out
 
-    # list allow/block (org+inbox)
-    with store.conn() as c:
-        blocked = {
-            r["entry"].lower()
-            for r in c.execute(
-                "SELECT entry FROM list_entries WHERE list_type='block' AND direction='outbound' "
-                "AND user_id=? AND (inbox_id IS NULL OR inbox_id=? COLLATE NOCASE)",
-                (auth.user_id, inbox["inbox_id"]),
-            ).fetchall()
-        }
-    skipped = [r for r in all_rcpt if r.lower() in blocked]
-    to = [r for r in to if r.lower() not in blocked]
-    if not to:
-        raise_error(403, "forbidden", "all recipients blocked", code="all_recipients_suppressed")
-
-    sig = json.loads(inbox["signature_json"] or "null") if inbox["signature_json"] else None
-    text = body.text or ""
-    html = body.html
-    # Never mutate client-sealed e2e ciphertext (signature / open-tracking would break it).
-    if crypto_mode != "e2e" and sig and isinstance(sig, dict):
-        if sig.get("text") and (sig["text"] not in text):
-            text = f"{text}\n\n{sig['text']}"
-        if html and sig.get("html") and sig["html"] not in html:
-            html = f"{html}<br/><br/>{sig['html']}"
-
-    # SMTP AUTH callbacks hit /internal/smtp/check on this same process — must not
-    # block the event loop or AUTH deadlocks into 454 Temporary authentication failure.
-    out = await asyncio.to_thread(
-        _persist_outbound,
-        store,
-        inbox=inbox,
-        to=to,
-        subject=body.subject or "",
-        text=text,
-        html=html,
-        cc=cc,
-        bcc=bcc,
-        reply_to=as_list(body.reply_to) if body.reply_to is not None else None,
-        labels=body.labels,
-        attachments=body.attachments,
-        track_opens=bool(body.track_opens) if crypto_mode != "e2e" else False,
-        extra_headers=extra_headers or None,
-        e2e=(crypto_mode == "e2e"),
-    )
     if idem:
-        remember(store, scope, idem, 201, out, body_hash=req_hash)
-    return out
+        lock = await guard(scope, idem)
+        async with lock:
+            return await _do_send()
+    return await _do_send()
 
 
 def _get_msg(store, inbox_id, message_id):
@@ -596,10 +601,8 @@ async def list_messages(
     auth.require("message_read")
     inbox_id = unquote(inbox_id)
     store = _store(request)
-    inbox = _require_active_inbox(store, auth, inbox_id)
-    # deactivated still allows read of existing? AgentMail says incoming not delivered but existing kept.
-    # Re-fetch without active check for list? Keep active check only for send.
-    inbox = get_inbox(store, inbox_id)
+    # deactivated still allows read of existing mail
+    inbox = _require_readable_inbox(store, auth, inbox_id)
     limit = max(1, min(limit, 100))
     want = [x for x in (labels.split(",") if labels else []) if x]
     cutoff = retention_cutoff_for_user(store, inbox["user_id"])
@@ -640,10 +643,7 @@ async def search_messages(
     auth.require("message_read")
     inbox_id = unquote(inbox_id)
     store = _store(request)
-    inbox = get_inbox(store, inbox_id)
-    if not inbox:
-        raise_error(404, "not_found", "inbox not found", code="inbox_not_found")
-    auth.assert_inbox(inbox["inbox_id"])
+    inbox = _require_readable_inbox(store, auth, inbox_id)
     like = f"%{q}%"
     q_lower = (q or "").lower()
     cutoff = retention_cutoff_for_user(store, inbox["user_id"])
@@ -700,10 +700,7 @@ async def get_message(
     auth.require("message_read")
     inbox_id = unquote(inbox_id)
     store = _store(request)
-    inbox = get_inbox(store, inbox_id)
-    if not inbox:
-        raise_error(404, "not_found", "inbox not found", code="inbox_not_found")
-    auth.assert_inbox(inbox["inbox_id"])
+    inbox = _require_readable_inbox(store, auth, inbox_id)
     row = _require_retained_msg(store, inbox, _get_msg(store, inbox["inbox_id"], message_id))
     if not row or not _label_visible(auth, json.loads(row["labels_json"] or "[]")):
         raise_error(404, "not_found", "message not found", code="message_not_found")
@@ -721,10 +718,7 @@ async def update_message(
     auth.require("message_update")
     inbox_id = unquote(inbox_id)
     store = _store(request)
-    inbox = get_inbox(store, inbox_id)
-    if not inbox:
-        raise_error(404, "not_found", "inbox not found", code="inbox_not_found")
-    auth.assert_inbox(inbox["inbox_id"])
+    inbox = _require_readable_inbox(store, auth, inbox_id)
     row = _require_retained_msg(store, inbox, _get_msg(store, inbox["inbox_id"], message_id))
     if not row:
         raise_error(404, "not_found", "message not found", code="message_not_found")
@@ -736,10 +730,13 @@ async def update_message(
     now = utc_now()
     with store.conn() as c:
         c.execute(
-            "UPDATE messages SET labels_json=?, updated_at=? WHERE message_id=?",
-            (json.dumps(sorted(labs)), now, message_id),
+            "UPDATE messages SET labels_json=?, updated_at=? WHERE inbox_id=? COLLATE NOCASE AND message_id=?",
+            (json.dumps(sorted(labs)), now, inbox["inbox_id"], message_id),
         )
-        row = c.execute("SELECT * FROM messages WHERE message_id=?", (message_id,)).fetchone()
+        row = c.execute(
+            "SELECT * FROM messages WHERE inbox_id=? COLLATE NOCASE AND message_id=?",
+            (inbox["inbox_id"], message_id),
+        ).fetchone()
     return message_out(row)
 
 
@@ -753,9 +750,7 @@ async def delete_message(
     auth.require("message_delete")
     inbox_id = unquote(inbox_id)
     store = _store(request)
-    inbox = get_inbox(store, inbox_id)
-    if not inbox:
-        raise_error(404, "not_found", "inbox not found", code="inbox_not_found")
+    inbox = _require_readable_inbox(store, auth, inbox_id)
     with store.conn() as c:
         c.execute(
             "DELETE FROM messages WHERE inbox_id=? COLLATE NOCASE AND message_id=?",
@@ -890,8 +885,8 @@ async def get_raw(
     auth.require("message_read")
     inbox_id = unquote(inbox_id)
     store = _store(request)
-    inbox = get_inbox(store, inbox_id)
-    row = _require_retained_msg(store, inbox, _get_msg(store, inbox["inbox_id"], message_id)) if inbox else None
+    inbox = _require_readable_inbox(store, auth, inbox_id)
+    row = _require_retained_msg(store, inbox, _get_msg(store, inbox["inbox_id"], message_id))
     if not row:
         raise_error(404, "not_found", "message not found", code="message_not_found")
     raw = (
@@ -918,8 +913,8 @@ async def get_attachment(
 ):
     auth.require("message_read")
     store = _store(request)
-    inbox = get_inbox(store, unquote(inbox_id))
-    row = _require_retained_msg(store, inbox, _get_msg(store, inbox["inbox_id"], message_id)) if inbox else None
+    inbox = _require_readable_inbox(store, auth, unquote(inbox_id))
+    row = _require_retained_msg(store, inbox, _get_msg(store, inbox["inbox_id"], message_id))
     if not row:
         raise_error(404, "not_found", "message not found", code="message_not_found")
     for att in json.loads(row["attachments_json"] or "[]"):
@@ -946,10 +941,10 @@ def _attachment_out(att: dict, request: Request, *, inbox_id: str, message_id: s
 async def batch_get(inbox_id: str, body: BatchGetBody, request: Request, auth: AuthContext = Depends(require_auth)):
     auth.require("message_read")
     store = _store(request)
-    inbox = get_inbox(store, unquote(inbox_id))
+    inbox = _require_readable_inbox(store, auth, unquote(inbox_id))
     msgs = []
     for mid in body.message_ids:
-        row = _require_retained_msg(store, inbox, _get_msg(store, inbox["inbox_id"], mid)) if inbox else None
+        row = _require_retained_msg(store, inbox, _get_msg(store, inbox["inbox_id"], mid))
         if row and _label_visible(auth, json.loads(row["labels_json"] or "[]")):
             msgs.append(message_out(row))
     return {"count": len(msgs), "limit": max(len(msgs), 100), "next_page_token": None, "messages": msgs}
@@ -959,11 +954,11 @@ async def batch_get(inbox_id: str, body: BatchGetBody, request: Request, auth: A
 async def batch_update(inbox_id: str, body: BatchUpdateBody, request: Request, auth: AuthContext = Depends(require_auth)):
     auth.require("message_update")
     store = _store(request)
-    inbox = get_inbox(store, unquote(inbox_id))
+    inbox = _require_readable_inbox(store, auth, unquote(inbox_id))
     out = []
     updates = []
     for mid in body.message_ids:
-        row = _require_retained_msg(store, inbox, _get_msg(store, inbox["inbox_id"], mid)) if inbox else None
+        row = _require_retained_msg(store, inbox, _get_msg(store, inbox["inbox_id"], mid))
         if not row:
             continue
         labs = set(json.loads(row["labels_json"] or "[]"))
@@ -973,10 +968,14 @@ async def batch_update(inbox_id: str, body: BatchUpdateBody, request: Request, a
             labs.discard(x)
         with store.conn() as c:
             c.execute(
-                "UPDATE messages SET labels_json=?, updated_at=? WHERE message_id=?",
-                (json.dumps(sorted(labs)), utc_now(), mid),
+                "UPDATE messages SET labels_json=?, updated_at=? "
+                "WHERE inbox_id=? COLLATE NOCASE AND message_id=?",
+                (json.dumps(sorted(labs)), utc_now(), inbox["inbox_id"], mid),
             )
-            row = c.execute("SELECT * FROM messages WHERE message_id=?", (mid,)).fetchone()
+            row = c.execute(
+                "SELECT * FROM messages WHERE inbox_id=? COLLATE NOCASE AND message_id=?",
+                (inbox["inbox_id"], mid),
+            ).fetchone()
         msg = message_out(row)
         out.append(msg)
         updates.append({"message_id": mid, "message": msg, "status": "updated"})
@@ -992,6 +991,7 @@ async def batch_update(inbox_id: str, body: BatchUpdateBody, request: Request, a
 @router.post("/v0/inboxes/{inbox_id}/messages/{message_id}/agent-armor/feedback", status_code=201)
 async def armor_feedback(inbox_id: str, message_id: str, request: Request, auth: AuthContext = Depends(require_auth)):
     auth.require("message_read")
+    _require_readable_inbox(_store(request), auth, unquote(inbox_id))
     from timeutil import new_id, utc_now as _now
 
     body = {}
@@ -1016,8 +1016,8 @@ async def armor_feedback(inbox_id: str, message_id: str, request: Request, auth:
 async def armor_release(inbox_id: str, message_id: str, request: Request, auth: AuthContext = Depends(require_auth)):
     auth.require("agent_armor_release")
     store = _store(request)
-    inbox = get_inbox(store, unquote(inbox_id))
-    row = _require_retained_msg(store, inbox, _get_msg(store, inbox["inbox_id"], message_id)) if inbox else None
+    inbox = _require_readable_inbox(store, auth, unquote(inbox_id))
+    row = _require_retained_msg(store, inbox, _get_msg(store, inbox["inbox_id"], message_id))
     if not row:
         raise_error(404, "not_found", "message not found", code="message_not_found")
     armor = json.loads(row["agent_armor_json"] or "{}")
@@ -1026,10 +1026,14 @@ async def armor_release(inbox_id: str, message_id: str, request: Request, auth: 
     armor["held"] = False
     with store.conn() as c:
         c.execute(
-            "UPDATE messages SET agent_armor_json=?, updated_at=? WHERE message_id=?",
-            (json.dumps(armor), utc_now(), message_id),
+            "UPDATE messages SET agent_armor_json=?, updated_at=? "
+            "WHERE inbox_id=? COLLATE NOCASE AND message_id=?",
+            (json.dumps(armor), utc_now(), inbox["inbox_id"], message_id),
         )
-        row = c.execute("SELECT * FROM messages WHERE message_id=?", (message_id,)).fetchone()
+        row = c.execute(
+            "SELECT * FROM messages WHERE inbox_id=? COLLATE NOCASE AND message_id=?",
+            (inbox["inbox_id"], message_id),
+        ).fetchone()
     out = message_out(row)
     out["manual_override"] = {
         "override_id": new_id("ovr"),
@@ -1056,16 +1060,27 @@ def _save_inbound_attachments(store: Store, inbox_id: str, message_id: str, atta
     meta: list[dict[str, Any]] = []
     if not attachments:
         return meta
-    base = Path(ATTACH_DIR) / inbox_id / message_id
+    base = (Path(ATTACH_DIR) / inbox_id / message_id).resolve()
     base.mkdir(parents=True, exist_ok=True)
+    max_total = 25 * 1024 * 1024  # 25 MiB per message
+    max_files = 20
+    running = 0
     for i, att in enumerate(attachments):
+        if i >= max_files:
+            break
         raw = att.get("content") or b""
         if isinstance(raw, str):
             import base64
 
             raw = base64.b64decode(raw)
-        filename = att.get("filename") or f"part-{i}"
-        path = base / f"{i}_{filename}"
+        if running + len(raw) > max_total:
+            break
+        running += len(raw)
+        filename = Path(att.get("filename") or f"part-{i}").name or f"part-{i}"
+        path = (base / f"{i}_{filename}").resolve()
+        if not str(path).startswith(str(base)):
+            filename = f"part-{i}"
+            path = base / f"{i}_{filename}"
         path.write_bytes(seal_bytes(raw, context=f"att:{message_id}:{i}"))
         meta.append(
             {
@@ -1266,6 +1281,8 @@ def ingest_inbound(
     imap_uid: Optional[int] = None,
     emit_webhook: bool = True,
     backfill: bool = False,
+    cc: Optional[list[str]] = None,
+    bcc: Optional[list[str]] = None,
 ):
     now = timestamp or utc_now()
     mid = new_id("msg")
@@ -1353,7 +1370,7 @@ def ingest_inbound(
                     subject,
                     pv,
                     json.dumps([from_addr]),
-                    json.dumps(to),
+                    json.dumps(list(to) + [a for a in (cc or []) if a]),
                     mid,
                     1,
                     size,
@@ -1370,11 +1387,14 @@ def ingest_inbound(
                 (mid, size, now, now, now, pv, tid),
             )
 
+        cc_addrs = [a for a in (cc or []) if a]
+        bcc_addrs = [a for a in (bcc or []) if a]
         c.execute(
-            "INSERT INTO messages(message_id,inbox_id,thread_id,labels_json,timestamp,from_addr,to_json,subject,preview,"
-            "text,html,extracted_text,extracted_html,attachments_json,in_reply_to,references_json,headers_json,"
-            "authentication_results_json,agent_armor_json,size,external_message_id,imap_uid,created_at,updated_at)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO messages(message_id,inbox_id,thread_id,labels_json,timestamp,from_addr,to_json,cc_json,bcc_json,"
+            "subject,preview,text,html,extracted_text,extracted_html,attachments_json,in_reply_to,references_json,"
+            "headers_json,authentication_results_json,agent_armor_json,size,external_message_id,imap_uid,"
+            "created_at,updated_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 mid,
                 inbox["inbox_id"],
@@ -1383,6 +1403,8 @@ def ingest_inbound(
                 now,
                 from_addr,
                 json.dumps(to),
+                json.dumps(cc_addrs) if cc_addrs else None,
+                json.dumps(bcc_addrs) if bcc_addrs else None,
                 subject,
                 pv,
                 sealed["text"],
@@ -1410,6 +1432,7 @@ def ingest_inbound(
             store,
             inbox["user_id"],
             from_addr,
+            inbox_id=inbox["inbox_id"],
             when=now,
         )
     except Exception:

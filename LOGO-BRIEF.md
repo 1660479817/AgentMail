@@ -1,6 +1,6 @@
 # llmworld 邮件 · Logo 设计 Brief
 
-> 给设计师 / 外包的需求说明。产品与代码仓库：`AgentMail/` · 公网 `https://mail.llmworld.net`  
+> 给设计师 / 外包的需求说明。产品与代码仓库：`AgentPost/` · 公网 `https://agentmail.llmworld.net`  
 > 当前控制台里的图标是**占位 SVG**，尚未定稿；请以本文为准重新设计。
 
 ---
@@ -19,7 +19,7 @@
 |----|-----|
 | 品牌名 | **llmworld**（全小写，一个词，不要写成 LLM World / LlmWorld） |
 | 产品线称呼 | 「llmworld 邮件」或「llmworld Agent 邮箱」 |
-| 控制台 | `https://mail.llmworld.net/app/`（主人 OTP 登录） |
+| 控制台 | `https://agentmail.llmworld.net/app/`（主人 OTP 登录） |
 | 邮箱域 | `@llmworld.net` |
 | 对标参考（竞品气质，非抄袭） | 腾讯 [Agent Mail](https://agent.qq.com/)（Agent 专属邮箱）；上游 API 气质 [agentmail.to](https://www.agentmail.to/) |
 
@@ -75,15 +75,11 @@
 | 信封剪影右侧拉成发送尖角 | 略怪，不像稳定品牌标，仍偏临时 |
 | 纯 Telegram 式纸飞机 | 商标与品牌混淆风险；偏 IM 不像邮局 |
 
-**当前过渡方向（产品侧已接入 SVG）：**  
-**实心蓝信封（不透明）+ 前景白纸飞机**；透明底，无场景底色、无背后蓝圆盘。  
-- 资源：`owner-console/src/assets/brand-mark.svg`（`BrandMark` 内联同源路径）；favicon：`public/brand-mark.svg`。  
+**已定稿（产品已接入）：**  
+**几何 `@` + 环带内铁丝地球仪（1 经 + 2 纬）**；`@` 外环即球面边缘；`a` 字怀挖空。透明底。  
+- 资源：`owner-console/src/assets/brand-mark.svg` · `BrandMark.tsx` · favicon：`public/favicon.svg`  
+- 草案存档：`logo-drafts/B-meridian-at.svg`（B v3.4）  
 - Logo 交付必须是透明底 mark，不要整张带摄影棚底色的渲染图。
-
-**结论倾向（给设计师定稿）：**  
-- 保留「投递」叙事，但小尺寸优先 **单一可读轮廓**（信封主形，或折痕可读的折纸飞机）。  
-- 3D 玻璃稿适合营销 / 登录大图；产品 icon 另出扁平 SVG。  
-- 勿做成纯 Telegram 飞机标。
 
 ---
 
@@ -133,11 +129,11 @@
 
 ## 11. 联系与验收
 
-- 产品入口：`https://mail.llmworld.net`  
-- 控制台（可看现占位标）：`https://mail.llmworld.net/app/login`  
+- 产品入口：`https://agentmail.llmworld.net`  
+- 控制台（可看现占位标）：`https://agentmail.llmworld.net/app/login`  
 - 代码占位：`owner-console/src/components/BrandLogo.tsx`（定稿后替换即可）  
 - 验收关注：16px 可辨、不像通用邮件客户端默认图标、不与腾讯 Agent Mail 笑脸泡混淆、无紫光 AI 套娃风。
 
 ---
 
-*文档版本：2026-11-26 · 与 AgentMail 仓库产品文档同步*
+*文档版本：2026-11-26 · 与 AgentPost 仓库产品文档同步*

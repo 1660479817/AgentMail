@@ -1,0 +1,6 @@
+{
+  "name": "llmworld-agentpost-skill",
+  "version": "0.2.1",
+  "private": true,
+  "description": "Agent skill for llmworld Mail (CLI)"
+}

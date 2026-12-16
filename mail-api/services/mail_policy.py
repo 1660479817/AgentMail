@@ -6,7 +6,10 @@ import base64
 import re
 from typing import Any, Optional
 
-# local-part: lowercase letters/digits/._- ; starts & ends alnum; max 64
+# local-part: lowercase letters/digits/._- ; starts & ends alnum
+# Length: >6 and ≤64 (RFC 5321 local-part max is 64 octets)
+LOCAL_PART_MIN_LEN = 7
+LOCAL_PART_MAX_LEN = 64
 LOCAL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$")
 
 RESERVED_LOCAL_PARTS = frozenset(
@@ -23,6 +26,8 @@ RESERVED_LOCAL_PARTS = frozenset(
         "noreply",
         "no-reply",
         "mail",
+        "agentmail",
+        "agentpost",
         "llmworld",
         "xknot",
         "perfx",
@@ -72,7 +77,12 @@ BLOCKED_ATTACHMENT_EXTENSIONS = frozenset(
 def validate_local_part(username: str) -> Optional[str]:
     """Return error code or None if ok."""
     u = (username or "").lower()
-    if not u or len(u) > 64 or not LOCAL_RE.match(u):
+    if (
+        not u
+        or len(u) < LOCAL_PART_MIN_LEN
+        or len(u) > LOCAL_PART_MAX_LEN
+        or not LOCAL_RE.match(u)
+    ):
         return "invalid_local_part"
     if u in RESERVED_LOCAL_PARTS:
         return "reserved_local_part"

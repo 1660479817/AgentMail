@@ -16,6 +16,7 @@ from typing import Any, Optional
 
 from config import ENV
 from db import Store
+from timeutil import utc_now
 
 log = logging.getLogger("inbound_sync")
 
@@ -35,7 +36,7 @@ def _interval() -> int:
 
 
 def _imap_host() -> str:
-    return ENV.get("IMAP_HOST", "mail.llmworld.net")
+    return ENV.get("IMAP_HOST", "agentmail.llmworld.net")
 
 
 def _imap_port() -> int:
@@ -222,6 +223,7 @@ def _sync_folder_inbound(
             inbox_row,
             from_addr=meta["from_addrs"][0] if meta["from_addrs"] else "unknown@unknown",
             to=meta["to_addrs"],
+            cc=meta["cc_addrs"] or None,
             subject=meta["subject"],
             text=meta["text"],
             html=meta["html"],
@@ -240,9 +242,9 @@ def _sync_folder_inbound(
         max_uid = max(max_uid, uid)
     with store.conn() as c:
         c.execute(
-            "UPDATE inboxes SET uidvalidity=?, last_uid=?, updated_at=datetime('now')"
+            "UPDATE inboxes SET uidvalidity=?, last_uid=?, updated_at=?"
             " WHERE inbox_id=? COLLATE NOCASE",
-            (uidvalidity, max_uid, inbox_id),
+            (uidvalidity, max_uid, utc_now(), inbox_id),
         )
     return imported
 
@@ -283,8 +285,8 @@ def _sync_folder_sent(
         with store.conn() as c:
             c.execute(
                 "UPDATE inboxes SET sent_uidvalidity=?, sent_last_uid=?,"
-                " updated_at=datetime('now') WHERE inbox_id=? COLLATE NOCASE",
-                (uidvalidity, last_uid, inbox_id),
+                " updated_at=? WHERE inbox_id=? COLLATE NOCASE",
+                (uidvalidity, last_uid, utc_now(), inbox_id),
             )
         return 0
     uids = [int(x) for x in data[0].split() if x.isdigit()]
@@ -335,8 +337,8 @@ def _sync_folder_sent(
     with store.conn() as c:
         c.execute(
             "UPDATE inboxes SET sent_uidvalidity=?, sent_last_uid=?,"
-            " updated_at=datetime('now') WHERE inbox_id=? COLLATE NOCASE",
-            (uidvalidity, max_uid, inbox_id),
+            " updated_at=? WHERE inbox_id=? COLLATE NOCASE",
+            (uidvalidity, max_uid, utc_now(), inbox_id),
         )
     return imported
 

@@ -2,13 +2,69 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
+import logging
+import socket
 from typing import Any, Optional
+from urllib.parse import urlparse
 
 import httpx
 
 from db import Store
 from timeutil import utc_now
+
+log = logging.getLogger("mail-api.events")
+
+_BLOCKED_HEADER_KEYS = frozenset(
+    k.lower() for k in ("host", "content-length", "x-agentmail-signature", "transfer-encoding")
+)
+
+
+def _url_allowed(url: str) -> bool:
+    """Reject non-HTTPS and obvious SSRF targets (localhost / private / link-local)."""
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return False
+    if parsed.scheme != "https":
+        return False
+    host = (parsed.hostname or "").strip().lower()
+    if not host or host in ("localhost", "metadata.google.internal"):
+        return False
+    if host.endswith(".localhost") or host.endswith(".local"):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+        ):
+            return False
+        return True
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except Exception:
+            continue
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+        ):
+            return False
+    return True
 
 
 def enqueue_and_deliver(
@@ -21,6 +77,7 @@ def enqueue_and_deliver(
     workspace_id: Optional[str] = None,
 ) -> None:
     store.bump_metric(event_type, user_id=user_id, workspace_id=workspace_id, inbox_id=inbox_id)
+    to_post: list[tuple[str, str, dict[str, Any], dict]] = []
     with store.conn() as c:
         rows = c.execute(
             "SELECT * FROM webhooks WHERE user_id=? AND enabled=1",
@@ -56,14 +113,30 @@ def enqueue_and_deliver(
             )
             if row["is_polling"]:
                 continue
-            _post(row["url"], row["secret"], body, json.loads(row["headers_json"] or "{}"))
+            to_post.append(
+                (
+                    row["url"],
+                    row["secret"],
+                    body,
+                    json.loads(row["headers_json"] or "{}"),
+                )
+            )
+    # Deliver outside the DB lock so slow HTTPS cannot stall the API.
+    for url, secret, body, headers in to_post:
+        _post(url, secret, body, headers)
 
 
 def _post(url: str, secret: str, body: dict, headers: dict) -> None:
+    if not _url_allowed(url):
+        log.warning("webhook url rejected (ssrf/scheme): %s", url[:120])
+        return
     raw = json.dumps(body, separators=(",", ":")).encode()
     sig = hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
     h = {"Content-Type": "application/json", "X-AgentMail-Signature": sig}
-    h.update({str(k): str(v) for k, v in (headers or {}).items()})
+    for k, v in (headers or {}).items():
+        if str(k).lower() in _BLOCKED_HEADER_KEYS:
+            continue
+        h[str(k)] = str(v)
     try:
         httpx.post(url, content=raw, headers=h, timeout=5.0)
     except Exception:

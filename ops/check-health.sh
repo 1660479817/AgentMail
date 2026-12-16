@@ -51,7 +51,7 @@ else
   note "OK  disk / ${USAGE}%"
 fi
 
-CERT="${TLS_CERT:-/etc/letsencrypt/live/mail.llmworld.net/fullchain.pem}"
+CERT="${TLS_CERT:-/etc/letsencrypt/live/agentmail.llmworld.net/fullchain.pem}"
 if [[ -f "$CERT" ]]; then
   END=$(openssl x509 -enddate -noout -in "$CERT" | cut -d= -f2)
   END_EPOCH=$(date -d "$END" +%s 2>/dev/null || date -j -f "%b %d %T %Y %Z" "$END" +%s)

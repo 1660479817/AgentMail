@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+
+Disallow: /home
+Disallow: /mailboxes
+Disallow: /contacts
+Disallow: /inboxes/
+Disallow: /account
+Disallow: /claim/
+
+Sitemap: https://agentmail.llmworld.net/sitemap.xml

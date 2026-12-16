@@ -69,7 +69,7 @@ def _load_env() -> dict[str, str]:
 
 ENV = _load_env()
 MAIL_DOMAIN = ENV.get("MAIL_DOMAIN", "llmworld.net").lower()
-PUBLIC_BASE = ENV.get("PUBLIC_BASE_URL", "https://mail.llmworld.net").rstrip("/")
+PUBLIC_BASE = ENV.get("PUBLIC_BASE_URL", "https://agentmail.llmworld.net").rstrip("/")
 DEFAULT_ORG_ID = ENV.get("DEFAULT_ORG_ID", "org_llmworld")
 V1_SHIM_ENABLED = ENV.get("V1_SHIM_ENABLED", "1") not in ("0", "false", "False")
 IMAP_REQUIRE_UNRESTRICTED_KEY = ENV.get("IMAP_REQUIRE_UNRESTRICTED_KEY", "0") not in (

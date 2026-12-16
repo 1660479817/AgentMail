@@ -1,15 +1,47 @@
 import type { ApiError } from '@/lib/api'
+import { readStoredLang, type Lang } from '@/i18n/storage'
 
 export const OWNER_SESSION_EXPIRED = 'owner-session-expired'
 
-export function humanizeError(err: unknown, fallback = '操作失败'): string {
+const messages: Record<
+  Lang,
+  {
+    fallback: string
+    sessionExpired: string
+    forbidden: string
+    notFound: string
+    rateLimited: string
+    unavailable: string
+  }
+> = {
+  en: {
+    fallback: 'Something went wrong',
+    sessionExpired: 'Your session expired. Please sign in again.',
+    forbidden: 'You don’t have permission to do this',
+    notFound: 'Not found',
+    rateLimited: 'Too many requests. Try again later.',
+    unavailable: 'Service is temporarily unavailable. Try again later.',
+  },
+  zh: {
+    fallback: '操作失败',
+    sessionExpired: '登录已过期，请重新登录',
+    forbidden: '没有权限执行此操作',
+    notFound: '未找到相关资源',
+    rateLimited: '请求过于频繁，请稍后再试',
+    unavailable: '服务暂时不可用，请稍后再试',
+  },
+}
+
+export function humanizeError(err: unknown, fallback?: string): string {
+  const m = messages[readStoredLang()]
+  const fb = fallback || m.fallback
   const status = (err as { status?: number }).status
   const payload = (err as { payload?: ApiError }).payload
   const raw =
     payload?.message ||
     payload?.error ||
     (err instanceof Error ? err.message : '') ||
-    fallback
+    fb
   const lower = String(raw).toLowerCase()
 
   if (
@@ -19,14 +51,14 @@ export function humanizeError(err: unknown, fallback = '操作失败'): string {
     payload?.code === 'unauthorized' ||
     payload?.code === 'invalid_session'
   ) {
-    return '登录已过期，请重新登录'
+    return m.sessionExpired
   }
-  if (status === 403) return payload?.message || '没有权限执行此操作'
-  if (status === 404) return payload?.message || '未找到相关资源'
-  if (status === 429) return payload?.message || '请求过于频繁，请稍后再试'
-  if (status && status >= 500) return payload?.message || '服务暂时不可用，请稍后再试'
+  if (status === 403) return payload?.message || m.forbidden
+  if (status === 404) return payload?.message || m.notFound
+  if (status === 429) return payload?.message || m.rateLimited
+  if (status && status >= 500) return payload?.message || m.unavailable
 
-  return raw || fallback
+  return raw || fb
 }
 
 export function isSessionExpiredError(err: unknown): boolean {

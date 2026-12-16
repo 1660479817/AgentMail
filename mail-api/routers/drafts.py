@@ -7,11 +7,12 @@ from urllib.parse import unquote
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
+from access import require_owned_draft
 from auth import AuthContext, require_auth
 from errors import raise_error
 from routers.messages import _assert_attachments, _persist_outbound, _require_active_inbox, _send_limits
 from db import QuotaError
-from serializers import as_list, decode_page_token, encode_page_token, draft_out, get_inbox
+from serializers import as_list, decode_page_token, encode_page_token, draft_out
 from services.at_rest import seal_str, unseal_draft_row
 from timeutil import new_id, utc_now
 
@@ -77,10 +78,7 @@ async def list_drafts(
 async def create_draft(inbox_id: str, body: DraftBody, request: Request, auth: AuthContext = Depends(require_auth)):
     auth.require("draft_create")
     store = _store(request)
-    inbox = get_inbox(store, unquote(inbox_id))
-    if not inbox or inbox["user_id"] != auth.user_id:
-        raise_error(404, "not_found", "inbox not found", code="inbox_not_found")
-    auth.assert_inbox(inbox["inbox_id"])
+    inbox = _require_active_inbox(store, auth, unquote(inbox_id))
     _assert_attachments(body.attachments)
     now = utc_now()
     did = new_id("drf")
@@ -138,14 +136,15 @@ async def create_draft(inbox_id: str, body: DraftBody, request: Request, auth: A
 @router.get("/v0/drafts/{draft_id}")
 @router.get("/v0/inboxes/{inbox_id}/drafts/{draft_id}")
 @router.get("/v0/pods/{workspace_id}/drafts/{draft_id}")
-async def get_draft(draft_id: str, request: Request, auth: AuthContext = Depends(require_auth)):
+async def get_draft(
+    draft_id: str,
+    request: Request,
+    inbox_id: Optional[str] = None,
+    auth: AuthContext = Depends(require_auth),
+):
     auth.require("draft_read")
     store = _store(request)
-    with store.conn() as c:
-        row = c.execute("SELECT * FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
-    if not row:
-        raise_error(404, "not_found", "draft not found", code="draft_not_found")
-    auth.assert_inbox(row["inbox_id"])
+    row, _inbox = require_owned_draft(store, auth, draft_id, path_inbox_id=inbox_id)
     return draft_out(row)
 
 
@@ -159,11 +158,11 @@ async def update_draft(
 ):
     auth.require("draft_update")
     store = _store(request)
+    require_owned_draft(store, auth, draft_id, path_inbox_id=inbox_id)
     with store.conn() as c:
         row = c.execute("SELECT * FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
         if not row or row["inbox_id"].lower() != unquote(inbox_id).lower():
             raise_error(404, "not_found", "draft not found", code="draft_not_found")
-        auth.assert_inbox(row["inbox_id"])
         fields = body.model_dump(exclude_unset=True)
         mapping = {
             "labels": "labels_json",
@@ -197,11 +196,8 @@ async def update_draft(
 async def delete_draft(draft_id: str, request: Request, auth: AuthContext = Depends(require_auth), inbox_id: Optional[str] = None):
     auth.require("draft_delete")
     store = _store(request)
+    require_owned_draft(store, auth, draft_id, path_inbox_id=inbox_id)
     with store.conn() as c:
-        row = c.execute("SELECT * FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
-        if not row:
-            raise_error(404, "not_found", "draft not found", code="draft_not_found")
-        auth.assert_inbox(row["inbox_id"])
         c.execute("DELETE FROM drafts WHERE draft_id=?", (draft_id,))
     return None
 
@@ -210,11 +206,11 @@ async def delete_draft(draft_id: str, request: Request, auth: AuthContext = Depe
 async def send_draft(inbox_id: str, draft_id: str, request: Request, auth: AuthContext = Depends(require_auth)):
     auth.require("draft_send")
     store = _store(request)
-    inbox = _require_active_inbox(store, auth, unquote(inbox_id))
-    with store.conn() as c:
-        row = c.execute("SELECT * FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
-    if not row:
+    wanted = unquote(inbox_id)
+    row, inbox = require_owned_draft(store, auth, draft_id, path_inbox_id=wanted)
+    if row["inbox_id"].lower() != wanted.lower():
         raise_error(404, "not_found", "draft not found", code="draft_not_found")
+    inbox = _require_active_inbox(store, auth, inbox["inbox_id"])
     row = unseal_draft_row(row)
     to = json.loads(row["to_json"] or "[]")
     if not to:
@@ -254,13 +250,16 @@ async def send_draft(inbox_id: str, draft_id: str, request: Request, auth: AuthC
 @router.get("/v0/drafts/{draft_id}/attachments/{attachment_id}")
 @router.get("/v0/inboxes/{inbox_id}/drafts/{draft_id}/attachments/{attachment_id}")
 @router.get("/v0/pods/{workspace_id}/drafts/{draft_id}/attachments/{attachment_id}")
-async def draft_attachment(draft_id: str, attachment_id: str, request: Request, auth: AuthContext = Depends(require_auth)):
+async def draft_attachment(
+    draft_id: str,
+    attachment_id: str,
+    request: Request,
+    inbox_id: Optional[str] = None,
+    auth: AuthContext = Depends(require_auth),
+):
     auth.require("draft_read")
     store = _store(request)
-    with store.conn() as c:
-        row = c.execute("SELECT * FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
-    if not row:
-        raise_error(404, "not_found", "draft not found", code="draft_not_found")
+    row, _inbox = require_owned_draft(store, auth, draft_id, path_inbox_id=inbox_id)
     for att in json.loads(row["attachments_json"] or "[]"):
         if att.get("attachment_id") == attachment_id:
             base = request.app.state.public_base.rstrip("/")

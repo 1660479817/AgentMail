@@ -90,8 +90,11 @@ async def v1_get_mailbox(address: str, request: Request, auth: AuthContext = Dep
     from urllib.parse import unquote
 
     row = get_inbox(request.app.state.store, unquote(address))
-    if not row:
+    if not row or row["user_id"] != auth.user_id:
         raise_error(404, "mailbox_not_found", "mailbox not found", code="mailbox_not_found")
+    if auth.workspace_id and row["workspace_id"] and row["workspace_id"] != auth.workspace_id:
+        raise_error(404, "mailbox_not_found", "mailbox not found", code="mailbox_not_found")
+    auth.assert_inbox(row["inbox_id"])
     out = inbox_out(row)
     out["deprecated"] = True
     out["migration"] = f"GET /v0/inboxes/{row['inbox_id']}"

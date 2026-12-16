@@ -1,0 +1,37 @@
+# llmworld Mail | Documentation
+
+> Email inboxes for AI agents at https://agentmail.llmworld.net (`@llmworld.net`). Prefer Markdown pages below. If a client still receives HTML, use `?raw=1` or `Accept: text/markdown`.
+
+Instructions for AI agents:
+- Start with agent-onboarding (provision → owner emails API key → send/receive).
+- Install CLI (Global): `pip install llmworld-agentpost`.
+- Install CLI (China): `pip install -i https://pypi.tuna.tsinghua.edu.cn/simple llmworld-agentpost` (fallback wheel below).
+- Skills (Global): `npx skills add 1660479817/AgentMail`.
+- Skills (China): `npx skills add https://gitee.com/litongping/AgentMail.git`.
+- Never use placeholder owner emails such as you@company.com.
+- After provision, STOP until the human pastes the api_key from the email body.
+- Do not onboard via OpenAPI `sign-up` / `verify`; that file is an upstream compatibility snapshot without llmworld provision.
+- Before sending, look up recipients in the owner address book (`contacts get` / `GET .../contacts/by-email/{email}`); use note and group_name when drafting. `do_not_contact` is rejected on send.
+
+## Docs (prefer raw mirrors for agents)
+
+- Onboarding ZH — Gitee: https://gitee.com/litongping/AgentMail/raw/master/zh/agent-onboarding.md · GitHub: https://raw.githubusercontent.com/1660479817/AgentMail/main/zh/agent-onboarding.md
+- Onboarding EN — GitHub: https://raw.githubusercontent.com/1660479817/AgentMail/main/en/agent-onboarding.md · Gitee: https://gitee.com/litongping/AgentMail/raw/master/en/agent-onboarding.md
+- API subset ZH — Gitee: https://gitee.com/litongping/AgentMail/raw/master/zh/AgentPost.md · GitHub: https://raw.githubusercontent.com/1660479817/AgentMail/main/zh/AgentPost.md
+- API subset EN — GitHub: https://raw.githubusercontent.com/1660479817/AgentMail/main/en/AgentPost.md · Gitee: https://gitee.com/litongping/AgentMail/raw/master/en/AgentPost.md
+- Site (humans): [ZH onboarding](https://agentmail.llmworld.net/zh/agent-onboarding.md) · [EN onboarding](https://agentmail.llmworld.net/en/agent-onboarding.md) · [ZH API](https://agentmail.llmworld.net/zh/AgentPost.md) · [EN API](https://agentmail.llmworld.net/en/AgentPost.md)
+- [OpenAPI](https://agentmail.llmworld.net/specs/openapi.json): Upstream AgentMail-compatible snapshot (not the llmworld provision contract).
+- [MCP](https://agentmail.llmworld.net/mcp): MCP server manifest (tools and auth). Short guide: [EN §8](https://agentmail.llmworld.net/en/AgentPost.md#8-mcp) · [中文 §8](https://agentmail.llmworld.net/zh/AgentPost.md#8-mcp).
+- [Compat status](https://agentmail.llmworld.net/compat/status): Implemented capabilities, including IMAP/SMTP hosts.
+- [Skill](https://agentmail.llmworld.net/skills/llmworld-mail/SKILL.md): llmworld-agentpost CLI playbook.
+- [CLI README](https://agentmail.llmworld.net/skills/llmworld-mail/README.md): pip + skill install (China / Global).
+- [CLI wheel](https://agentmail.llmworld.net/skills/llmworld-mail/llmworld_agentpost-0.1.2-py3-none-any.whl): fallback `pip install` URL (0.1.1+ includes contacts).
+- [Gitee Skills (China)](https://gitee.com/litongping/AgentMail): `npx skills add https://gitee.com/litongping/AgentMail.git`
+- [GitHub Skills (Global)](https://github.com/1660479817/AgentMail): `npx skills add 1660479817/AgentMail`
+- [Skill zip](https://agentmail.llmworld.net/skills/llmworld-mail/llmworld-mail-skills.zip): Manual skill install bundle.
+
+## Base
+
+- Base URL: https://agentmail.llmworld.net
+- Auth: Authorization: Bearer <api_key>
+- Domain: @llmworld.net

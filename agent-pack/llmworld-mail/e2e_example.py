@@ -2,7 +2,7 @@
 """Minimal e2e flow: ensure local key → register → seal for recipient.
 
 Usage:
-  export MAIL_API_BASE=https://mail.llmworld.net
+  export MAIL_API_BASE=https://agentmail.llmworld.net
   export MAIL_API_KEY=am_...
   export MAIL_INBOX=alice@llmworld.net
   python e2e_example.py bob@llmworld.net "secret hello"
@@ -28,7 +28,7 @@ from crypto_e2e import (
 
 
 def main() -> int:
-    base = os.environ.get("MAIL_API_BASE", "https://mail.llmworld.net").rstrip("/")
+    base = os.environ.get("MAIL_API_BASE", "https://agentmail.llmworld.net").rstrip("/")
     api_key = os.environ["MAIL_API_KEY"]
     inbox = os.environ["MAIL_INBOX"]
     if len(sys.argv) < 3:

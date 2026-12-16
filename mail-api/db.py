@@ -18,18 +18,20 @@ from typing import Any, Iterator, Optional
 
 from timeutil import new_id, quota_day, utc_now
 
-_lock = threading.Lock()
+# RLock: same-thread re-entry is safe (helpers may call store.conn() while a
+# caller already holds a connection). Prefer connection-passing over nesting.
+_lock = threading.RLock()
 _METRICS: deque[dict[str, Any]] = deque(maxlen=2000)
 _metrics_lock = threading.Lock()
 
-# Default limits = free plan (see services.plans.PLAN_LIMITS).
+# Default limits = sole account template (see services.plans.ACCOUNT_LIMITS).
 DEFAULT_SETTINGS = {
     "message_retention_days": 7,
     "storage_quota_bytes": 1 * 1024 * 1024 * 1024,  # 1 GiB
     "attachment_max_bytes": 25 * 1024 * 1024,  # 25 MiB
-    "daily_send_limit": 50,
-    "daily_new_recipients_limit": 50,
-    "max_inboxes": 1,
+    "daily_send_limit": 300,
+    "daily_new_recipients_limit": 0,  # 0 = unlimited
+    "max_inboxes": 2,
 }
 
 
@@ -98,7 +100,7 @@ class Store:
                   avatar_path TEXT,
                   verified INTEGER NOT NULL DEFAULT 0,
                   points INTEGER NOT NULL DEFAULT 0,
-                  plan TEXT NOT NULL DEFAULT 'free',
+                  plan TEXT NOT NULL DEFAULT 'default',
                   status TEXT NOT NULL DEFAULT 'active',
                   verify_otp TEXT,
                   verify_otp_expires_at TEXT,
@@ -437,7 +439,7 @@ class Store:
         self._add_col(c, "users", "avatar_path", "TEXT")
         self._add_col(c, "users", "status", "TEXT NOT NULL DEFAULT 'active'")
         self._add_col(c, "users", "points", "INTEGER NOT NULL DEFAULT 0")
-        self._add_col(c, "users", "plan", "TEXT NOT NULL DEFAULT 'free'")
+        self._add_col(c, "users", "plan", "TEXT NOT NULL DEFAULT 'default'")
         self._add_col(c, "users", "verify_otp", "TEXT")
         self._add_col(c, "users", "verify_otp_expires_at", "TEXT")
         self._add_col(c, "users", "verify_otp_attempts", "INTEGER NOT NULL DEFAULT 0")
@@ -576,6 +578,7 @@ class Store:
             "CREATE INDEX IF NOT EXISTS idx_owner_devices_hash ON owner_devices(token_hash)"
         )
         self._ensure_crypto_keys(c)
+        self._normalize_single_plan_quotas(c)
 
         if self._table_exists(c, "org_tiers"):
             c.execute("DROP TABLE org_tiers")
@@ -706,6 +709,55 @@ class Store:
                 rem_send = max(0, rem_send - send)
                 rem_storage = max(0, rem_storage - storage)
 
+    def _normalize_single_plan_quotas(self, c: sqlite3.Connection) -> None:
+        """Idempotent: relabel legacy plan names and rematerialize from templates.
+
+        Leaves plan=custom untouched. Applies each non-custom user's own plan
+        row from PLAN_LIMITS (default / pro).
+        """
+        if not self._table_exists(c, "user_settings") or not self._table_exists(c, "users"):
+            return
+        from services.plans import DEFAULT_PLAN, PLAN_LIMITS, normalize_plan
+
+        now = utc_now()
+        # Relabel retired / empty names. Keep explicit `pro`.
+        c.execute(
+            "UPDATE users SET plan=?, updated_at=? WHERE lower(COALESCE(plan,'')) "
+            "IN ('', 'free', 'standard')",
+            (DEFAULT_PLAN, now),
+        )
+        c.execute(
+            "UPDATE users SET plan='pro', updated_at=? WHERE lower(COALESCE(plan,''))='business'",
+            (now,),
+        )
+        rows = c.execute(
+            "SELECT user_id, plan FROM users WHERE lower(COALESCE(plan,'')) NOT IN ('custom')"
+        ).fetchall()
+        for r in rows:
+            try:
+                key = normalize_plan(r["plan"])
+            except KeyError:
+                key = DEFAULT_PLAN
+            if key == "custom" or key not in PLAN_LIMITS:
+                continue
+            lim = PLAN_LIMITS[key]
+            c.execute(
+                "UPDATE user_settings SET max_inboxes=?, daily_send_limit=?,"
+                " daily_new_recipients_limit=?, storage_quota_bytes=?,"
+                " attachment_max_bytes=?, message_retention_days=?, updated_at=?"
+                " WHERE user_id=?",
+                (
+                    int(lim["max_inboxes"]),
+                    int(lim["daily_send_limit"]),
+                    int(lim["daily_new_recipients_limit"]),
+                    int(lim["storage_quota_bytes"]),
+                    int(lim["attachment_max_bytes"]),
+                    int(lim["message_retention_days"]),
+                    now,
+                    r["user_id"],
+                ),
+            )
+
     def _ensure_user_links(self, c: sqlite3.Connection) -> None:
         """Backfill user_links from workspaces / inboxes."""
         now = utc_now()
@@ -741,7 +793,7 @@ class Store:
             )
 
     def _ensure_contacts_tables(self, c: sqlite3.Connection) -> None:
-        """Idempotent create for contacts schema on upgraded DBs."""
+        """Idempotent create + mature contacts schema (person + handles + tags)."""
         c.execute(
             """
             CREATE TABLE IF NOT EXISTS contact_groups (
@@ -782,6 +834,68 @@ class Store:
             )
             """
         )
+        # Profile / preference columns (email remains denormalized primary).
+        for col, decl in (
+            ("given_name", "TEXT"),
+            ("family_name", "TEXT"),
+            ("middle_name", "TEXT"),
+            ("nickname", "TEXT"),
+            ("organization", "TEXT"),
+            ("department", "TEXT"),
+            ("job_title", "TEXT"),
+            ("relation", "TEXT"),
+            ("agent_context", "TEXT"),
+            ("preferred_locale", "TEXT"),
+            ("timezone", "TEXT"),
+            ("formality", "TEXT"),
+            ("starred", "INTEGER NOT NULL DEFAULT 0"),
+            ("do_not_contact", "INTEGER NOT NULL DEFAULT 0"),
+            ("message_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("sent_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("received_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("last_message_at", "TEXT"),
+            ("last_direction", "TEXT"),
+            ("touched_inbox_ids_json", "TEXT"),
+        ):
+            self._add_col(c, "contacts", col, decl)
+
+        c.execute(
+            """
+            CREATE TABLE IF NOT EXISTS contact_handles (
+              handle_id TEXT PRIMARY KEY,
+              contact_id TEXT NOT NULL,
+              user_id TEXT NOT NULL,
+              type TEXT NOT NULL,
+              value TEXT NOT NULL COLLATE NOCASE,
+              label TEXT,
+              is_primary INTEGER NOT NULL DEFAULT 0,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              UNIQUE(user_id, type, value)
+            )
+            """
+        )
+        c.execute(
+            """
+            CREATE TABLE IF NOT EXISTS contact_tags (
+              tag_id TEXT PRIMARY KEY,
+              user_id TEXT NOT NULL,
+              name TEXT NOT NULL,
+              color TEXT,
+              created_at TEXT NOT NULL,
+              UNIQUE(user_id, name)
+            )
+            """
+        )
+        c.execute(
+            """
+            CREATE TABLE IF NOT EXISTS contact_tag_members (
+              tag_id TEXT NOT NULL,
+              contact_id TEXT NOT NULL,
+              PRIMARY KEY(tag_id, contact_id)
+            )
+            """
+        )
         c.execute(
             "CREATE INDEX IF NOT EXISTS idx_contacts_user ON contacts(user_id, hidden)"
         )
@@ -789,6 +903,276 @@ class Store:
             "CREATE INDEX IF NOT EXISTS idx_contact_groups_user"
             " ON contact_groups(user_id, sort_order)"
         )
+        c.execute(
+            "CREATE INDEX IF NOT EXISTS idx_contact_handles_contact"
+            " ON contact_handles(contact_id)"
+        )
+        c.execute(
+            "CREATE INDEX IF NOT EXISTS idx_contact_tags_user ON contact_tags(user_id)"
+        )
+        self._dedupe_contact_group_names(c)
+        self._normalize_single_group_membership(c)
+        self._migrate_contacts_inbox_scope(c)
+        self._backfill_contact_handles(c)
+
+    def _migrate_contacts_inbox_scope(self, c: sqlite3.Connection) -> None:
+        """Move contacts/groups from account scope to per-inbox scope."""
+        self._add_col(c, "contacts", "inbox_id", "TEXT")
+        self._add_col(c, "contact_groups", "inbox_id", "TEXT")
+
+        # Backfill contacts.inbox_id from message history, else first inbox of user.
+        rows = c.execute(
+            "SELECT contact_id, user_id, email FROM contacts"
+            " WHERE inbox_id IS NULL OR inbox_id=''"
+        ).fetchall()
+        first_inbox: dict[str, str] = {}
+        for r in c.execute(
+            "SELECT user_id, inbox_id FROM inboxes ORDER BY created_at ASC, inbox_id ASC"
+        ).fetchall():
+            first_inbox.setdefault(r["user_id"], r["inbox_id"])
+
+        for r in rows:
+            email = (r["email"] or "").strip().lower()
+            uid = r["user_id"]
+            chosen = None
+            if email:
+                hit = c.execute(
+                    "SELECT m.inbox_id FROM messages m"
+                    " JOIN inboxes i ON i.inbox_id=m.inbox_id"
+                    " WHERE i.user_id=? AND ("
+                    " lower(m.from_addr)=? OR instr(lower(m.to_json), ?) > 0"
+                    ") ORDER BY m.timestamp DESC LIMIT 1",
+                    (uid, email, email),
+                ).fetchone()
+                if hit:
+                    chosen = hit["inbox_id"]
+            if not chosen:
+                chosen = first_inbox.get(uid)
+            if chosen:
+                c.execute(
+                    "UPDATE contacts SET inbox_id=? WHERE contact_id=?",
+                    (chosen, r["contact_id"]),
+                )
+
+        # Groups: assign to first inbox of user (memberships stay with contacts).
+        for r in c.execute(
+            "SELECT group_id, user_id FROM contact_groups"
+            " WHERE inbox_id IS NULL OR inbox_id=''"
+        ).fetchall():
+            fid = first_inbox.get(r["user_id"])
+            if fid:
+                c.execute(
+                    "UPDATE contact_groups SET inbox_id=? WHERE group_id=?",
+                    (fid, r["group_id"]),
+                )
+
+        # Drop orphan contacts/groups with no inbox (no inboxes on account).
+        c.execute("DELETE FROM contact_group_members WHERE contact_id IN ("
+                  "SELECT contact_id FROM contacts WHERE inbox_id IS NULL OR inbox_id='')"
+                  )
+        c.execute("DELETE FROM contacts WHERE inbox_id IS NULL OR inbox_id=''")
+        c.execute("DELETE FROM contact_groups WHERE inbox_id IS NULL OR inbox_id=''")
+
+        # Rebuild unique indexes for inbox scope (SQLite table UNIQUE stays but
+        # new index enforces the product rule; duplicates across inboxes need
+        # table rebuild only when old UNIQUE(user_id,email) still blocks).
+        self._rebuild_contacts_unique_inbox(c)
+        c.execute("DROP INDEX IF EXISTS idx_contact_groups_user_name")
+        c.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_contact_groups_inbox_name"
+            " ON contact_groups(inbox_id, name COLLATE NOCASE)"
+        )
+        c.execute(
+            "CREATE INDEX IF NOT EXISTS idx_contacts_inbox ON contacts(inbox_id, hidden)"
+        )
+
+    def _rebuild_contacts_unique_inbox(self, c: sqlite3.Connection) -> None:
+        """Recreate contacts table with UNIQUE(inbox_id, email) if still account-unique."""
+        row = c.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='contacts'"
+        ).fetchone()
+        sql = (row["sql"] if row else "") or ""
+        if "UNIQUE(inbox_id, email)" in sql.replace(" ", ""):
+            return
+        if "UNIQUE(user_id, email)" not in sql.replace(" ", "") and "UNIQUE (user_id, email)" not in sql:
+            # Already no account unique — ensure inbox unique index
+            c.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_inbox_email"
+                " ON contacts(inbox_id, email COLLATE NOCASE)"
+            )
+            return
+
+        c.execute(
+            """
+            CREATE TABLE contacts_inbox_mig (
+              contact_id TEXT PRIMARY KEY,
+              user_id TEXT NOT NULL,
+              inbox_id TEXT NOT NULL,
+              email TEXT NOT NULL COLLATE NOCASE,
+              display_name TEXT,
+              note TEXT,
+              source TEXT NOT NULL DEFAULT 'auto',
+              first_seen_at TEXT NOT NULL,
+              last_seen_at TEXT NOT NULL,
+              hidden INTEGER NOT NULL DEFAULT 0,
+              edited_at TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              given_name TEXT,
+              family_name TEXT,
+              middle_name TEXT,
+              nickname TEXT,
+              organization TEXT,
+              department TEXT,
+              job_title TEXT,
+              relation TEXT,
+              agent_context TEXT,
+              preferred_locale TEXT,
+              timezone TEXT,
+              formality TEXT,
+              starred INTEGER NOT NULL DEFAULT 0,
+              do_not_contact INTEGER NOT NULL DEFAULT 0,
+              message_count INTEGER NOT NULL DEFAULT 0,
+              sent_count INTEGER NOT NULL DEFAULT 0,
+              received_count INTEGER NOT NULL DEFAULT 0,
+              last_message_at TEXT,
+              last_direction TEXT,
+              touched_inbox_ids_json TEXT,
+              UNIQUE(inbox_id, email)
+            )
+            """
+        )
+        cols = self._cols(c, "contacts")
+        # Copy overlapping columns
+        src_cols = [
+            "contact_id",
+            "user_id",
+            "inbox_id",
+            "email",
+            "display_name",
+            "note",
+            "source",
+            "first_seen_at",
+            "last_seen_at",
+            "hidden",
+            "edited_at",
+            "created_at",
+            "updated_at",
+            "given_name",
+            "family_name",
+            "middle_name",
+            "nickname",
+            "organization",
+            "department",
+            "job_title",
+            "relation",
+            "agent_context",
+            "preferred_locale",
+            "timezone",
+            "formality",
+            "starred",
+            "do_not_contact",
+            "message_count",
+            "sent_count",
+            "received_count",
+            "last_message_at",
+            "last_direction",
+            "touched_inbox_ids_json",
+        ]
+        use = [col for col in src_cols if col in cols]
+        c.execute(
+            f"INSERT OR IGNORE INTO contacts_inbox_mig ({', '.join(use)})"
+            f" SELECT {', '.join(use)} FROM contacts"
+            f" WHERE inbox_id IS NOT NULL AND inbox_id != ''"
+        )
+        c.execute("DROP TABLE contacts")
+        c.execute("ALTER TABLE contacts_inbox_mig RENAME TO contacts")
+        c.execute(
+            "CREATE INDEX IF NOT EXISTS idx_contacts_inbox ON contacts(inbox_id, hidden)"
+        )
+        c.execute(
+            "CREATE INDEX IF NOT EXISTS idx_contacts_user ON contacts(user_id, hidden)"
+        )
+
+    def _dedupe_contact_group_names(self, c: sqlite3.Connection) -> None:
+        """Rename colliding group names so UNIQUE(user_id, name) can be applied."""
+        rows = c.execute(
+            "SELECT group_id, user_id, name FROM contact_groups"
+            " ORDER BY user_id ASC, created_at ASC, group_id ASC"
+        ).fetchall()
+        used: dict[tuple[str, str], str] = {}
+        for r in rows:
+            uid = r["user_id"]
+            base = (r["name"] or "").strip() or "group"
+            key = (uid, base.lower())
+            if key not in used:
+                used[key] = r["group_id"]
+                if r["name"] != base:
+                    c.execute(
+                        "UPDATE contact_groups SET name=? WHERE group_id=?",
+                        (base, r["group_id"]),
+                    )
+                continue
+            n = 2
+            while True:
+                candidate = f"{base} ({n})"
+                ckey = (uid, candidate.lower())
+                if ckey not in used:
+                    used[ckey] = r["group_id"]
+                    c.execute(
+                        "UPDATE contact_groups SET name=? WHERE group_id=?",
+                        (candidate, r["group_id"]),
+                    )
+                    break
+                n += 1
+
+    def _normalize_single_group_membership(self, c: sqlite3.Connection) -> None:
+        """Keep at most one group per contact (earliest membership row wins)."""
+        rows = c.execute(
+            "SELECT contact_id, group_id FROM contact_group_members ORDER BY contact_id, group_id"
+        ).fetchall()
+        seen: set[str] = set()
+        for r in rows:
+            cid = r["contact_id"]
+            if cid in seen:
+                c.execute(
+                    "DELETE FROM contact_group_members WHERE contact_id=? AND group_id=?",
+                    (cid, r["group_id"]),
+                )
+            else:
+                seen.add(cid)
+
+    def _backfill_contact_handles(self, c: sqlite3.Connection) -> None:
+        """One-time: contacts.email → primary email handle."""
+        from timeutil import new_id, utc_now
+
+        rows = c.execute(
+            "SELECT contact_id, user_id, email FROM contacts"
+            " WHERE email IS NOT NULL AND email != ''"
+        ).fetchall()
+        now = utc_now()
+        for r in rows:
+            exists = c.execute(
+                "SELECT 1 FROM contact_handles WHERE contact_id=? AND type='email'"
+                " AND value=? COLLATE NOCASE",
+                (r["contact_id"], r["email"]),
+            ).fetchone()
+            if exists:
+                continue
+            # Skip if this email already owned by another contact's handle
+            clash = c.execute(
+                "SELECT handle_id FROM contact_handles"
+                " WHERE user_id=? AND type='email' AND value=? COLLATE NOCASE",
+                (r["user_id"], r["email"]),
+            ).fetchone()
+            if clash:
+                continue
+            c.execute(
+                "INSERT INTO contact_handles"
+                "(handle_id,contact_id,user_id,type,value,label,is_primary,created_at,updated_at)"
+                " VALUES(?,?,?,'email',?,'work',1,?,?)",
+                (new_id("ch"), r["contact_id"], r["user_id"], r["email"], now, now),
+            )
 
     def _ensure_crypto_keys(self, c: sqlite3.Connection) -> None:
         """Inbox public-key directory for client-side e2e (enc:v2)."""
@@ -897,12 +1281,14 @@ class Store:
         """Set users.plan and overwrite quota fields in user_settings from template.
 
         plan=custom keeps current settings numbers and only updates the label.
+        Legacy free/pro/business aliases normalize to default.
         """
-        from services.plans import DEFAULT_PLAN, VALID_PLANS, plan_limits
+        from services.plans import normalize_plan, plan_limits
 
-        key = (plan or DEFAULT_PLAN).lower().strip()
-        if key not in VALID_PLANS:
-            raise ValueError(f"invalid plan: {plan}")
+        try:
+            key = normalize_plan(plan)
+        except KeyError as e:
+            raise ValueError(str(e)) from e
         now = utc_now()
         with self.conn() as c:
             exists = c.execute(
@@ -1006,6 +1392,21 @@ class Store:
             if not row:
                 return None
             d = dict(row)
+            expires_at = d.get("expires_at")
+            if expires_at:
+                from timeutil import parse_utc, utc_now
+
+                exp = parse_utc(str(expires_at))
+                now = parse_utc(utc_now())
+                if exp and now and exp <= now:
+                    return None
+            user = c.execute(
+                "SELECT status FROM users WHERE user_id=?", (d.get("user_id"),)
+            ).fetchone()
+            if user is not None:
+                status = (user["status"] or "active").lower()
+                if status not in ("active", ""):
+                    return None
             # AgentMail AuthContext expects organization_id / pod_id keys.
             d["organization_id"] = d.get("user_id")
             d["pod_id"] = d.get("workspace_id")
@@ -1163,31 +1564,37 @@ class Store:
                 (inbox_id, day),
             ).fetchone()
             sent = int(row["sent"] or 0) if row else 0
-            if sent + 1 > daily_limit:
+            # daily_limit <= 0 means unlimited send (vip).
+            if daily_limit > 0 and sent + 1 > daily_limit:
                 raise QuotaError("rate_limited", "daily send limit exceeded")
 
             org_day = c.execute(
                 "SELECT sent,new_recipients FROM quota_state WHERE inbox_id=? AND kind='day' AND key=?",
                 (user_bucket, day),
             ).fetchone()
-            new_used = int(org_day["new_recipients"] or 0) if org_day else 0
-            new_count = 0
-            for r in recipients:
-                exists = c.execute(
-                    "SELECT 1 FROM quota_state WHERE inbox_id=? AND kind='recipient' AND key=?",
-                    (user_bucket, r.lower()),
-                ).fetchone()
-                if not exists:
-                    new_count += 1
-            if new_used + new_count > new_limit:
-                raise QuotaError(
-                    "new_recipients_limited", "daily new recipients limit exceeded"
-                )
+            # new_limit <= 0 means unlimited (feature off).
+            if new_limit > 0:
+                new_used = int(org_day["new_recipients"] or 0) if org_day else 0
+                new_count = 0
+                for r in recipients:
+                    exists = c.execute(
+                        "SELECT 1 FROM quota_state WHERE inbox_id=? AND kind='recipient' AND key=?",
+                        (user_bucket, r.lower()),
+                    ).fetchone()
+                    if not exists:
+                        new_count += 1
+                if new_used + new_count > new_limit:
+                    raise QuotaError(
+                        "new_recipients_limited", "daily new recipients limit exceeded"
+                    )
 
     def consume_send_quota(
         self, inbox_id: str, recipients: list[str], daily_limit: int, new_limit: int
     ) -> None:
-        """Enforce per-inbox daily send + account-level daily new recipients."""
+        """Enforce per-inbox daily send + account-level daily new recipients.
+
+        new_limit <= 0 disables the new-recipient cap (still tracks recipients).
+        """
         from services.inbox_quota import org_quota_bucket
 
         day = quota_day()
@@ -1205,7 +1612,8 @@ class Store:
                 (inbox_id, day),
             ).fetchone()
             sent = int(row["sent"] or 0) if row else 0
-            if sent + 1 > daily_limit:
+            # daily_limit <= 0 means unlimited send (vip).
+            if daily_limit > 0 and sent + 1 > daily_limit:
                 raise QuotaError("rate_limited", "daily send limit exceeded")
 
             org_day = c.execute(
@@ -1221,7 +1629,7 @@ class Store:
                 ).fetchone()
                 if not exists:
                     new_count += 1
-            if new_used + new_count > new_limit:
+            if new_limit > 0 and new_used + new_count > new_limit:
                 raise QuotaError(
                     "new_recipients_limited", "daily new recipients limit exceeded"
                 )
@@ -1269,6 +1677,29 @@ class Store:
             award_daily_send_point(self, awarded_user_id)
         except Exception:
             pass
+
+    def refund_send_quota(self, inbox_id: str, recipients: list[str]) -> None:
+        """Undo one consume_send_quota reservation after SMTP failure.
+
+        Does not remove recipient first-seen rows (those are cheap / irreversible).
+        """
+        from services.inbox_quota import org_quota_bucket
+
+        day = quota_day()
+        with self.conn() as c:
+            inbox = c.execute(
+                "SELECT user_id FROM inboxes WHERE inbox_id=? COLLATE NOCASE",
+                (inbox_id,),
+            ).fetchone()
+            if not inbox:
+                return
+            c.execute(
+                "UPDATE quota_state SET sent=MAX(sent-1, 0) "
+                "WHERE inbox_id=? AND kind='day' AND key=?",
+                (inbox_id, day),
+            )
+            # Best-effort: do not decrement new_recipients (ambiguous after partial failure).
+            _ = (org_quota_bucket(inbox["user_id"]), recipients)
 
     def get_day_quota(self, inbox_id: str) -> tuple[int, int]:
         """Return (sent_for_inbox, new_recipients_for_account)."""

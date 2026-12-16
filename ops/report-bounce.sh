@@ -5,7 +5,7 @@
 #   INTERNAL_AUTH_SECRET=... ./report-bounce.sh /path/to/bounce.eml
 set -euo pipefail
 
-BASE="${MAIL_API_BASE:-https://mail.llmworld.net}"
+BASE="${MAIL_API_BASE:-https://agentmail.llmworld.net}"
 SECRET="${INTERNAL_AUTH_SECRET:?set INTERNAL_AUTH_SECRET}"
 EVENT="${DELIVERY_EVENT:-bounced}"
 

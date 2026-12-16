@@ -1,19 +1,61 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <!-- 暂无品牌 logo：显式空白图标（覆盖域名根 /favicon.ico 缓存） -->
-    <link rel="icon" href="/app/favicon.svg?v=nobrand2" type="image/svg+xml" />
-    <link rel="icon" href="/app/favicon.png?v=nobrand2" type="image/png" sizes="32x32" />
-    <link rel="shortcut icon" href="/app/favicon.ico?v=nobrand2" />
-    <title>llmworld</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap"
-      rel="stylesheet"
+    <meta
+      name="description"
+      content="A dedicated @llmworld.net inbox for your AI assistant. We're not AI for your email — we're email for your AI. Sign in with an email code."
     />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="AgentPost" />
+    <meta property="og:title" content="AgentPost — A dedicated inbox for your AI assistant" />
+    <meta
+      property="og:description"
+      content="A dedicated @llmworld.net inbox for your AI assistant. We're not AI for your email — we're email for your AI."
+    />
+    <meta property="og:url" content="https://agentmail.llmworld.net/" />
+    <meta property="og:image" content="https://agentmail.llmworld.net/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="AgentPost — A dedicated inbox for your AI assistant" />
+    <meta
+      name="twitter:description"
+      content="A dedicated @llmworld.net inbox for your AI assistant. We're not AI for your email — we're email for your AI."
+    />
+    <meta name="twitter:image" content="https://agentmail.llmworld.net/og-image.png" />
+    <link rel="canonical" href="https://agentmail.llmworld.net/" />
+    <!-- ?v= 由 vite faviconCacheBust 按 public/favicon.png 内容写入；手改无效，换图后重新 build 即可 -->
+    <link rel="icon" href="/favicon.png?v=build" type="image/png" />
+    <title>AgentPost — A dedicated inbox for your AI assistant</title>
+    <!-- 首屏关键底：避免 JS/CSS 未到时露出默认白底（/login 直开尤其明显） -->
+    <style>
+      html,
+      body,
+      #root {
+        min-height: 100%;
+        background: #0a0a0a;
+      }
+      body {
+        margin: 0;
+      }
+    </style>
+    <link
+      rel="preload"
+      href="/fonts/dm-sans-latin-600-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/dm-sans-latin-400-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="preload" href="/hero-mail/card.webp?v=cream2" as="image" type="image/webp" />
   </head>
   <body>
     <div id="root"></div>

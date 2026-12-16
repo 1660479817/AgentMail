@@ -3,7 +3,7 @@
   "info": {
     "title": "llmworld AgentMail-compatible API",
     "version": "1.0.0",
-    "description": "\n\nWire-compatible with AgentMail /v0. Base URL: https://mail.llmworld.net. Vendor extensions under /v0/extensions/llmworld and x-llmworld-*."
+    "description": "\n\nWire-compatible with AgentMail /v0. Base URL: https://agentmail.llmworld.net. Vendor extensions under /v0/extensions/llmworld and x-llmworld-*."
   },
   "paths": {
     "/v0/agent/sign-up": {
@@ -13354,7 +13354,7 @@
   ],
   "servers": [
     {
-      "url": "https://mail.llmworld.net",
+      "url": "https://agentmail.llmworld.net",
       "description": "llmworld production"
     },
     {

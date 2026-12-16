@@ -115,7 +115,7 @@ export function OrganizationsPage() {
               <tr>
                 <th className="pb-2 font-medium">联系邮箱</th>
                 <th className="pb-2 font-medium">已验证</th>
-                <th className="pb-2 font-medium">档位</th>
+                <th className="pb-2 font-medium">额度方案</th>
                 <th className="pb-2 font-medium">业务邮箱</th>
                 <th className="pb-2 font-medium">账号 ID</th>
                 <th className="pb-2 font-medium">创建时间</th>
@@ -162,7 +162,7 @@ export function OrganizationsPage() {
                         {r.verified ? '是' : '否'}
                       </Badge>
                     </td>
-                    <td className="py-2 text-xs">{r.plan || 'free'}</td>
+                    <td className="py-2 text-xs">{r.plan || 'default'}</td>
                     <td className="py-2 tabular-nums">
                       {r.inbox_count}
                       {r.max_inboxes != null ? (

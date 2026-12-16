@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { useConsoleCopy } from '@/i18n/console'
 import { cn } from '@/lib/utils'
 
 export function EmptyState({
@@ -29,7 +30,7 @@ export function EmptyState({
       <div className="space-y-1">
         <p className="text-[16px] font-medium text-[#1f1f1f]">{title}</p>
         {description ? (
-          <p className="max-w-sm text-sm leading-relaxed text-[#8b919a]">{description}</p>
+          <p className="max-w-sm text-sm leading-relaxed text-text-3">{description}</p>
         ) : null}
       </div>
       {action ? <div className="pt-1">{action}</div> : null}
@@ -61,16 +62,17 @@ export function InlineError({
   message: string
   onRetry?: () => void
 }) {
+  const t = useConsoleCopy()
   return (
     <div className="rounded-xl border border-[#fecaca] bg-[#fef2f2] px-4 py-3 text-sm text-[#b91c1c]">
       <p>{message}</p>
       {onRetry ? (
         <button
           type="button"
-          className="mt-2 text-[15px] font-medium underline underline-offset-2"
+          className="mt-2 text-sm font-medium underline underline-offset-2"
           onClick={onRetry}
         >
-          重试
+          {t.empty.retry}
         </button>
       ) : null}
     </div>

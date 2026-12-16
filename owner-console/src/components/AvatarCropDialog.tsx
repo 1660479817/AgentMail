@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import Cropper, { type Area } from 'react-easy-crop'
 import { Minus, Plus, RotateCw, Undo2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { useConsoleCopy } from '@/i18n/console'
 import { cropAvatarFile } from '@/lib/avatar'
 
 const MIN_ZOOM = 1
@@ -34,6 +35,7 @@ export function AvatarCropDialog({
   const [areaPixels, setAreaPixels] = useState<Area | null>(null)
   const [localBusy, setLocalBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const t = useConsoleCopy()
 
   useEffect(() => {
     if (!file || !open) {
@@ -78,7 +80,7 @@ export function AvatarCropDialog({
       )
       await onConfirm(out)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '裁剪失败')
+      setError(err instanceof Error ? err.message : t.crop.cropFailed)
     } finally {
       setLocalBusy(false)
     }
@@ -98,10 +100,10 @@ export function AvatarCropDialog({
               id="avatar-crop-title"
               className="text-[16px] font-semibold tracking-tight text-[#111827]"
             >
-              裁剪头像
+              {t.crop.title}
             </h2>
-            <p className="mt-0.5 text-[14px] text-[#8b919a]">
-              拖动调整位置，滚轮或滑条缩放
+            <p className="mt-0.5 text-[14px] text-text-3">
+              {t.crop.hint}
             </p>
           </div>
           <button
@@ -109,7 +111,7 @@ export function AvatarCropDialog({
             disabled={locked}
             onClick={onClose}
             className="rounded-lg p-1.5 text-[#9ca3af] transition-colors hover:bg-[#f3f4f6] hover:text-[#374151] disabled:opacity-40"
-            aria-label="关闭"
+            aria-label={t.crop.close}
           >
             <X className="h-4 w-4" />
           </button>
@@ -151,7 +153,7 @@ export function AvatarCropDialog({
               <button
                 type="button"
                 disabled={locked || zoom <= MIN_ZOOM}
-                aria-label="缩小"
+                aria-label={t.crop.zoomOut}
                 onClick={() =>
                   setZoom((z) =>
                     Math.max(MIN_ZOOM, +(z - ZOOM_STEP).toFixed(2)),
@@ -170,12 +172,12 @@ export function AvatarCropDialog({
                 disabled={locked}
                 onChange={(e) => setZoom(Number(e.target.value))}
                 className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-[#e5e7eb] disabled:opacity-40 [&::-webkit-slider-thumb]:h-3.5 [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[#1A73E8] [&::-moz-range-thumb]:h-3.5 [&::-moz-range-thumb]:w-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-[#1A73E8]"
-                aria-label="缩放"
+                aria-label={t.crop.zoom}
               />
               <button
                 type="button"
                 disabled={locked || zoom >= MAX_ZOOM}
-                aria-label="放大"
+                aria-label={t.crop.zoomIn}
                 onClick={() =>
                   setZoom((z) =>
                     Math.min(MAX_ZOOM, +(z + ZOOM_STEP).toFixed(2)),
@@ -195,7 +197,7 @@ export function AvatarCropDialog({
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[14px] font-medium text-[#4b5563] transition-colors hover:bg-[#f3f4f6] hover:text-[#111827] disabled:opacity-40"
               >
                 <RotateCw className="h-3.5 w-3.5" />
-                旋转
+                {t.crop.rotate}
               </button>
               <button
                 type="button"
@@ -204,13 +206,13 @@ export function AvatarCropDialog({
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[14px] font-medium text-[#4b5563] transition-colors hover:bg-[#f3f4f6] hover:text-[#111827] disabled:opacity-40"
               >
                 <Undo2 className="h-3.5 w-3.5" />
-                重置
+                {t.crop.reset}
               </button>
             </div>
           </div>
 
           {error ? (
-            <p className="text-[15px] text-[var(--color-destructive)]">{error}</p>
+            <p className="text-sm text-[var(--color-destructive)]">{error}</p>
           ) : null}
         </div>
 
@@ -223,7 +225,7 @@ export function AvatarCropDialog({
             onClick={onClose}
             className="text-[#4b5563]"
           >
-            取消
+            {t.common.cancel}
           </Button>
           <Button
             type="button"
@@ -231,7 +233,7 @@ export function AvatarCropDialog({
             disabled={disabled}
             onClick={() => void handleSave()}
           >
-            {locked ? '保存中…' : '保存头像'}
+            {locked ? t.common.saving : t.crop.saveAvatar}
           </Button>
         </footer>
       </div>

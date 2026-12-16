@@ -1,6 +1,8 @@
 """Owner console auth: external email + OTP → owner_session.
 
-Independent from Agent OTP (`/v0/agent/human` / verify) and from provision_rate.
+Login is also registration (passwordless): first successful OTP for an unbound
+external email creates a verified free org (no inbox yet). Independent from
+Agent OTP (`/v0/agent/human` / verify) and from provision_rate.
 """
 
 from __future__ import annotations
@@ -143,7 +145,7 @@ def _send_otp_email(email: str, otp: str) -> None:
         email=email,
         otp=otp,
         ttl_minutes=OTP_TTL_MINUTES,
-        login_url=f"{PUBLIC_BASE}/app/login",
+        login_url=f"{PUBLIC_BASE}/login",
     )
     build_and_send(
         from_addr=from_addr,
@@ -156,18 +158,12 @@ def _send_otp_email(email: str, otp: str) -> None:
 
 
 def request_login_otp(store: Store, email: str) -> dict[str, Any]:
+    """Send login OTP. Unbound emails are allowed — account is created on verify."""
     email = _assert_external(_normalize_email(email))
 
     org = _find_org(store, email)
-    if not org:
-        # Owner console is for bound human_email only; tell the user clearly.
-        raise_error(
-            404,
-            "not_found",
-            "该邮箱尚未绑定，请先「Agent 一键接入」",
-            code="owner_email_not_bound",
-            fix="Use Agent one-click connect / POST /v0/agent/provision with this human_email first",
-        )
+    # Placeholder until verify creates/resolves the org (schema: user_id NOT NULL).
+    user_id = org["user_id"] if org else ""
 
     wait = _rate_check_and_bump(store, email, bump=False)
     if wait is not None:
@@ -214,13 +210,15 @@ def request_login_otp(store: Store, email: str) -> dict[str, Any]:
     _rate_check_and_bump(store, email, bump=True)
 
     with store.conn() as c:
+        # Reusing the same OTP must not reset attempts (anti-bruteforce).
         c.execute(
             "INSERT INTO owner_otp(human_email,user_id,otp,expires_at,attempts,last_sent_at,created_at)"
             " VALUES(?,?,?,?,0,?,?)"
             " ON CONFLICT(human_email) DO UPDATE SET"
             " user_id=excluded.user_id, otp=excluded.otp, expires_at=excluded.expires_at,"
-            " attempts=0, last_sent_at=excluded.last_sent_at",
-            (email, org["user_id"], otp, expires_at, now, now),
+            " attempts=CASE WHEN owner_otp.otp=excluded.otp THEN owner_otp.attempts ELSE 0 END,"
+            " last_sent_at=excluded.last_sent_at",
+            (email, user_id, otp, expires_at, now, now),
         )
 
     return {
@@ -301,8 +299,23 @@ def verify_login_otp(store: Store, email: str, otp_code: str) -> dict[str, Any]:
                 code="otp_invalid",
                 fix="Check the email or request a new code",
             )
-        user_id = row["user_id"]
+        pending_user_id = (row["user_id"] or "").strip()
         c.execute("DELETE FROM owner_otp WHERE human_email=? COLLATE NOCASE", (email,))
+
+    # Passwordless signup: first verify for an unbound email creates the org.
+    from services.agent_provision import find_or_create_owner_org
+
+    if pending_user_id:
+        with store.conn() as c:
+            exists = c.execute(
+                "SELECT 1 FROM users WHERE user_id=?", (pending_user_id,)
+            ).fetchone()
+        if exists:
+            user_id = pending_user_id
+        else:
+            user_id, _ = find_or_create_owner_org(store, email)
+    else:
+        user_id, _ = find_or_create_owner_org(store, email)
 
     session = _issue_session(store, user_id=user_id, email=email)
     device = _issue_device(store, user_id=user_id, email=email)
@@ -447,7 +460,7 @@ def resolve_owner_session(store: Store, token: str) -> dict[str, Any]:
         "session_id": row["session_id"],
         "user_id": row["user_id"],
         "email": user["email"],
-        "plan": user["plan"] if "plan" in user.keys() else "free",
+        "plan": user["plan"] if "plan" in user.keys() and user["plan"] else "default",
         "verified": bool(user["verified"]),
         "display_name": user["display_name"] if "display_name" in user.keys() else None,
         "expires_at": row["expires_at"],

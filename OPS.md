@@ -1,6 +1,6 @@
 # llmworld 邮件 · 运维手册
 
-> 给部署/值班看。当前阶段重心是**邮局 + AgentMail 全量兼容控制面**（见 [README.md](./README.md)、[API.md](./API.md)）。  
+> 给部署/值班看。当前阶段重心是**邮局 + AgentPost 全量兼容控制面**（见 [README.md](./README.md)、[API.md](./API.md)）。  
 > 本文不含密码；密钥只在服务器 `.env` 里。
 
 ---
@@ -11,7 +11,7 @@
 
 | 角色 | 机器 | 访问 | 跑什么 |
 |------|------|------|--------|
-| 边缘 / 公网入口 | 华为云 `mail.llmworld.net`（`124.71.187.67`） | SSH：`mail-hw` | Nginx、TLS、Postfix 中继、运营台容器、到 NAS 的端口隧道；**无业务存储** |
+| 边缘 / 公网入口 | 华为云 `agentmail.llmworld.net`（`124.71.187.67`） | SSH：`mail-hw` | Nginx、TLS、Postfix 中继、运营台容器、到 NAS 的端口隧道；**无业务存储** |
 | 邮局 + 控制面 | NAS `192.168.3.22` | SSH：`cs-nas-knot`（外出用 `cs-nas-remote`） | Mailu + `mail-api` + SQLite/附件 |
 
 ```
@@ -24,7 +24,7 @@ Internet
    ├─ /app                                         →  主人控制台 :8092（前端仍在华为）
    └─ /admin /api + 邮件端口 25/465/587/993/...     →  隧道 → NAS Mailu
                                                               │
-NAS mail-api 发信 SMTP / IMAP sync（本机 mail.llmworld.net→192.168.3.22）┤
+NAS mail-api 发信 SMTP / IMAP sync（本机 agentmail.llmworld.net→192.168.3.22）┤
 Mailu 出站 RELAY ──► 华为 Postfix :2525 ──► 互联网
 ```
 
@@ -32,8 +32,8 @@ Mailu 出站 RELAY ──► 华为 Postfix :2525 ──► 互联网
 |------|-------------|------|
 | mail-api | **NAS** `/opt/mail-api` · `systemctl status mail-api` | 控制面 API + 唯一业务库 `mail_api.db`（表结构见 [DATABASE.md](./DATABASE.md)）+ 入站同步 + **只读 ops** |
 | admin-api / admin.db | **已退役** | 启动时若仍存在 `admin.db` 会一次性迁入；迁完可备份删除 |
-| 运营台 | 华为 Docker `llmworld-ops-console` · `:8090` | `https://mail.llmworld.net/ops/`（总览 / 组织 / Inbox / API Keys；API 打 NAS `/v0/.../ops`） |
-| 主人控制台 | 华为 Docker `llmworld-owner-console` · `:8092` | `https://mail.llmworld.net/app/`（OTP 登录 / Claim / 邮箱·Key·Webhook；API 打 `/v0/.../owner`） |
+| 运营台 | 华为 Docker `llmworld-ops-console` · `:8090` | `https://agentmail.llmworld.net/ops/`（总览 / 组织 / Inbox / API Keys；API 打 NAS `/v0/.../ops`） |
+| 主人控制台 | 华为 Docker `llmworld-owner-console` · `:8092` | `https://agentmail.llmworld.net/`（OTP 登录 / Claim / 邮箱·Key·联系人；API 打 `/v0/.../owner`） |
 | Mailu | NAS `/mailu` · `docker compose --env-file mailu.env` | 真实邮件收发与存储 |
 | 华为 mail-api | **已 mask**；旧库归档在 `/opt/mail-api-archive-*` | 勿再启用写路径 |
 | 运维脚本 | `/opt/llmworld-ops` | 健康检查、备份、退信上报 |
@@ -83,7 +83,7 @@ systemctl status mailu-hw-tunnel   # 含 -R 18091→8091
 本机 Docker 可用时：`./ops/deploy-ops-console.sh`。  
 若镜像拉不下来：本机 `npm run build`，把 `ops-console/dist/` 同步到服务器后 `docker cp` 进现有容器（见上次排障经验）。
 
-运营台为**只读**：登录粘贴平台无限制 API Key；数据来自 NAS `mail_api.db`（`/ops/health` 应返回 `mode=v0-store`）。开户不走运营台，走 AgentMail `/v0/agent/*`。
+运营台为**只读**：登录粘贴平台无限制 API Key；数据来自 NAS `mail_api.db`（`/ops/health` 应返回 `mode=v0-store`）。开户不走运营台，走 AgentPost `/v0/agent/*`。
 
 改 ops API：改仓库 `mail-api/routers/ops.py` → `./ops/deploy-mail-api-nas.sh` → `ssh cs-nas-knot 'sudo systemctl restart mail-api'`。  
 `OPS_ORG_IDS`（逗号分隔）控制哪些组织的无限制 Key 可进运营台；默认 `DEFAULT_ORG_ID` / `org_llmworld`。
@@ -97,7 +97,7 @@ systemctl status mailu-hw-tunnel   # 含 -R 18091→8091
 - 前端仓库：`owner-console/`；Nginx 片段：`ops/nginx-app.conf`。  
 - 登录：外部邮箱 OTP（`SMTP_*` / `MAIL_FROM` 发系统信）；频控见 `owner_otp_rate`（60s / 日 10）。OTP 成功后绑定本机 `device_token`（约 90 天），退出后可一键登录。  
 - 改 owner API：`mail-api/routers/owner.py` + `services/owner_*.py` → 部署 mail-api 并 `systemctl restart mail-api`。  
-- Claim 邮件链接为 `/app/claim/{token}`；部署后需确认公网可打开 SPA。
+- 开通/换钥邮件在正文中直接下发 API Key（无 claim 链接）。旧 `/app/claim/{token}` 路由仅兼容历史邮件。
 
 ---
 
@@ -107,11 +107,11 @@ systemctl status mailu-hw-tunnel   # 含 -R 18091→8091
 
 | 变量 | 含义 |
 |------|------|
-| `MAILU_API_BASE` / `TOKEN` / `HOST` | 本机 Mailu Admin API（`https://mail.llmworld.net/api/v1`；NAS `/etc/hosts` 指 `192.168.3.22`） |
-| `SMTP_HOST` / `PORT` | 本机提交：`mail.llmworld.net:587` |
+| `MAILU_API_BASE` / `TOKEN` / `HOST` | 本机 Mailu Admin API（`https://agentmail.llmworld.net/api/v1`；NAS `/etc/hosts` 指 `192.168.3.22`） |
+| `SMTP_HOST` / `PORT` | 本机提交：`agentmail.llmworld.net:587` |
 | `SMTP_USER` / `PASS` / `MAIL_FROM` | **仅系统信**（OTP 等）；Agent 发信用该 inbox 自身密码登录，不可用 admin 代发任意 From |
 | `INBOUND_SYNC_ENABLED` | 是否开 IMAP 入站同步（默认开） |
-| `IMAP_HOST` / `PORT` | 本机拉信：`mail.llmworld.net:993` |
+| `IMAP_HOST` / `PORT` | 本机拉信：`agentmail.llmworld.net:993` |
 | `INTERNAL_AUTH_SECRET` | `/internal/*` 与 Mailu `llmworld-auth.secret` 一致 |
 | `LEGACY_ADMIN_DB` | 可选；一次性迁库源路径（默认 `/opt/mail-admin-api/admin.db`） |
 | `OPS_ORG_IDS` | 允许进运营台的组织 ID（逗号分隔；默认含 `org_llmworld`） |
@@ -157,28 +157,28 @@ Mailu：`LLMWORLD_AUTH_URL=http://192.168.3.22:8091/internal/auth/imap`（局域
 | 运营台空白 / 接口 404 | 前端是否打 `/v0/extensions/llmworld/ops`；`ops/health` 是否 `mode=v0-store`；Key 是否无限制且在 `OPS_ORG_IDS` |
 | 华为磁盘又出现 `mail_api.db` | 单元是否被误 unmask；立即停写并迁回 NAS |
 
-### AgentMail 契约完备扫描（191 op，不含扩展）
+### AgentPost 契约完备扫描（191 op，不含扩展）
 
 对照上游 `specs/agentmail.openapi.json`，经**公网**逐条调用：鉴权可调、`2xx`、响应形状对齐 OpenAPI（允许空列表；缺 required 字段记 FAIL）。
 
 ```bash
-cd AgentMail
+cd AgentPost
 HUMAN_EMAIL=you@example.com \
-MAIL_API_BASE=https://mail.llmworld.net \
+MAIL_API_BASE=https://agentmail.llmworld.net \
 python3 compat/contract_scan.py
 # 报告：/tmp/agentmail_contract_report_<tag>.json
 # 退出码非 0 = 存在 FAIL（含 schema_shape 与 http）
 ```
 
-范围：**仅 AgentMail `/v0`**；不含 `/v0/extensions/llmworld`、`/ops`、`/internal`。  
+范围：**仅 AgentPost `/v0`**；不含 `/v0/extensions/llmworld`、`/ops`、`/internal`。  
 协议面回归：`HUMAN_EMAIL=... python3 compat/test_imap_smtp.py`。  
-冒烟：`MAIL_API_BASE=https://mail.llmworld.net python3 compat/harness.py`。
+冒烟：`MAIL_API_BASE=https://agentmail.llmworld.net python3 compat/harness.py`。
 
 验收入站全链路：
 
 ```bash
-MAIL_API_BASE=https://mail.llmworld.net \
-E2E_SMTP_HOST=mail.llmworld.net \
+MAIL_API_BASE=https://agentmail.llmworld.net \
+E2E_SMTP_HOST=agentmail.llmworld.net \
 python3 compat/e2e_inbound.py
 ```
 
@@ -213,7 +213,7 @@ INTERNAL_AUTH_SECRET=... MESSAGE_ID='...' /opt/llmworld-ops/report-bounce.sh
 
 ---
 
-## 6. IMAP/SMTP 鉴权（AgentMail API Key）
+## 6. IMAP/SMTP 鉴权（AgentPost API Key）
 
 Mailu 真正验密在 **front → admin**（`/app/mailu/internal/nginx.py`），不是 Dovecot checkpassword。
 
@@ -227,9 +227,12 @@ NAS 覆盖：
 | `/mailu/overrides/dovecot/llmworld-auth.secret` | 与 NAS `INTERNAL_AUTH_SECRET` 一致；需 `chmod 644` 以便容器内 `mailu` 用户可读 |
 | `mailu.env`：`LLMWORLD_AUTH_SECRET` / `LLMWORLD_AUTH_URL` | 密钥 + 回调（生产：`http://192.168.3.22:8091/internal/auth/imap`）；可选 `LLMWORLD_SMTP_CHECK_URL` |
 | `/mailu/overrides/dovecot/dovecot.conf` | 文件夹名 `Spam`（替代 Mailu 默认 `Junk`） |
+| `mailu.env`：`RELAYNETS=192.168.3.0/24` | 把 NAS LAN / edge relay 纳入 rspamd `local_networks`，避免外部入站被当成直连 SPF 失败而 `554` / `security_review` |
+| `/mailu/overrides/rspamd/local_subnet.map`（挂到 antispam `/conf/local_subnet.map`） | Jinja 模板让 `RELAYNETS` 也写入 `local_subnet.map`（Mailu 默认 map 不含该项） |
 
 改 admin 覆盖后：`docker compose --env-file mailu.env up -d --force-recreate admin`。  
 改 postfix 覆盖后：`docker compose --env-file mailu.env up -d --force-recreate smtp`（或 Mailu 文档中的 postfix 服务名）。  
+改 rspamd `RELAYNETS` / map 后：`docker compose --env-file mailu.env up -d antispam`，确认 `options.inc` 含 `192.168.3.0/24`。详见 `overrides/rspamd/README.md`。  
 建箱时写入的 unrestricted API Key 仍可作为 Mailu 本地密码；其它 Key 走 llmworld 回调。
 
 `IMAP_REQUIRE_UNRESTRICTED_KEY=0`（mail-api `.env`）时：受限 Key 凑齐 8 个 IMAP 权限即可登录。

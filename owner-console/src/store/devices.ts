@@ -1,6 +1,6 @@
 /**
- * 本机信任设备 / 一键登录（本地 persist）。
- * 登录页 UI 暂未启用；后端 device_token 与本 store 先保留，后续再接。
+ * Trusted devices for one-tap login (local persist).
+ * Login stores device_token after OTP when the user opts in for 90 days.
  */
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
@@ -19,13 +19,15 @@ type DevicesState = {
   rememberDevice: (device: TrustedDevice) => void
   removeDevice: (email: string) => void
   removeByToken: (device_token: string) => void
+  clearDevices: () => void
 }
 
 function isActive(d: TrustedDevice, now = Date.now()) {
   if (!d.device_token || !d.email) return false
-  if (!d.device_expires_at) return true
+  // Missing/unparseable expiry → treat as expired (do not keep forever).
+  if (!d.device_expires_at) return false
   const exp = Date.parse(d.device_expires_at)
-  return Number.isNaN(exp) || exp > now
+  return !Number.isNaN(exp) && exp > now
 }
 
 export const useDevicesStore = create<DevicesState>()(
@@ -60,6 +62,7 @@ export const useDevicesStore = create<DevicesState>()(
           devices: get().devices.filter((d) => d.device_token !== device_token),
         })
       },
+      clearDevices: () => set({ devices: [] }),
     }),
     {
       name: 'llmworld-owner-devices',
@@ -80,4 +83,26 @@ export const useDevicesStore = create<DevicesState>()(
 export function listActiveDevices(devices: TrustedDevice[]): TrustedDevice[] {
   const now = Date.now()
   return devices.filter((d) => isActive(d, now)).slice(0, MAX_TRUSTED_DEVICES)
+}
+
+const DEVICES_STORAGE_KEY = 'llmworld-owner-devices'
+
+/** Tokens persisted for one-tap login, including any not yet rehydrated into the store. */
+export function collectDeviceTokens(): string[] {
+  const fromStore = useDevicesStore.getState().devices.map((d) => d.device_token)
+  let fromDisk: string[] = []
+  try {
+    const raw = localStorage.getItem(DEVICES_STORAGE_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw) as {
+        state?: { devices?: Array<{ device_token?: string }> }
+      }
+      fromDisk = (parsed.state?.devices ?? [])
+        .map((d) => d.device_token || '')
+        .filter(Boolean)
+    }
+  } catch {
+    /* ignore */
+  }
+  return [...new Set([...fromStore, ...fromDisk].filter(Boolean))]
 }

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import threading
@@ -17,6 +18,10 @@ _MAX = 4096
 _lock = threading.Lock()
 # key → (ts, status_code, body, body_hash)
 _CACHE: dict[str, tuple[float, int, Any, str]] = {}
+
+# Per-key asyncio locks so concurrent identical Idempotency-Key requests serialize.
+_async_guards: dict[str, asyncio.Lock] = {}
+_async_guards_meta = asyncio.Lock()
 
 
 def get_idempotency_key(request: Request) -> Optional[str]:
@@ -83,3 +88,14 @@ def lookup(
             fix="Use a new Idempotency-Key for a different payload, or retry the exact same body",
         )
     return JSONResponse(status_code=status_code, content=body)
+
+
+async def guard(scope: str, key: str) -> asyncio.Lock:
+    """Return an asyncio.Lock for this idempotency scope+key (create if needed)."""
+    ck = _ck(scope, key)
+    async with _async_guards_meta:
+        lock = _async_guards.get(ck)
+        if lock is None:
+            lock = asyncio.Lock()
+            _async_guards[ck] = lock
+        return lock

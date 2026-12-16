@@ -44,7 +44,7 @@ if [[ ! -f /opt/mail-api/.env ]]; then
     [[ -f /opt/mail-send-api/.env ]] && grep -E '^(SMTP_|MAIL_FROM|RATE_)' /opt/mail-send-api/.env || true
     echo "MAIL_API_DIR=/opt/mail-api"
     echo "MAIL_DOMAIN=llmworld.net"
-    echo "PUBLIC_BASE_URL=https://mail.llmworld.net"
+    echo "PUBLIC_BASE_URL=https://agentmail.llmworld.net"
     echo "DEFAULT_ORG_ID=org_llmworld"
     echo "V1_SHIM_ENABLED=1"
     echo "LEGACY_ADMIN_DB=/opt/mail-admin-api/admin.db"
@@ -60,7 +60,7 @@ fi
 grep -q '^LEGACY_ADMIN_DB=' /opt/mail-api/.env || echo 'LEGACY_ADMIN_DB=/opt/mail-admin-api/admin.db' >> /opt/mail-api/.env
 sed -i '/^MOUNT_LEGACY_ADMIN=/d' /opt/mail-api/.env || true
 grep -q '^INBOUND_SYNC_ENABLED=' /opt/mail-api/.env || echo 'INBOUND_SYNC_ENABLED=1' >> /opt/mail-api/.env
-grep -q '^IMAP_HOST=' /opt/mail-api/.env || echo 'IMAP_HOST=mail.llmworld.net' >> /opt/mail-api/.env
+grep -q '^IMAP_HOST=' /opt/mail-api/.env || echo 'IMAP_HOST=agentmail.llmworld.net' >> /opt/mail-api/.env
 if ! grep -q '^INTERNAL_AUTH_SECRET=.\+' /opt/mail-api/.env; then
   SEC=$(openssl rand -hex 24)
   grep -q '^INTERNAL_AUTH_SECRET=' /opt/mail-api/.env \
@@ -226,9 +226,9 @@ rsync -az "$ROOT/ops/check-health.sh" "$ROOT/ops/report-bounce.sh" "$HOST:/opt/l
 ssh -o BatchMode=yes "$HOST" 'chmod +x /opt/llmworld-ops/*.sh; systemctl is-active mail-api'
 
 echo "==> public smoke"
-curl -fsS https://mail.llmworld.net/compat/status | python3 -m json.tool | head -40
-curl -fsS https://mail.llmworld.net/v0/extensions/llmworld/ops/health; echo
-curl -fsS https://mail.llmworld.net/health; echo
-curl -fsS -o /dev/null -w "openapi=%{http_code} track=%{http_code}\n" https://mail.llmworld.net/specs/openapi.json
+curl -fsS https://agentmail.llmworld.net/compat/status | python3 -m json.tool | head -40
+curl -fsS https://agentmail.llmworld.net/v0/extensions/llmworld/ops/health; echo
+curl -fsS https://agentmail.llmworld.net/health; echo
+curl -fsS -o /dev/null -w "openapi=%{http_code} track=%{http_code}\n" https://agentmail.llmworld.net/specs/openapi.json
 
 echo "DONE"

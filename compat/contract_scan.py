@@ -5,7 +5,7 @@ Scope: upstream agentmail.openapi.json only — no llmworld extensions.
 Pass: 2xx + light schema check. Skip: external OAuth. Fail: 5xx/401-with-token/missing route.
 
 Env:
-  MAIL_API_BASE   default https://mail.llmworld.net
+  MAIL_API_BASE   default https://agentmail.llmworld.net
   HUMAN_EMAIL     recommended for verify + restricted keys
   AGENTMAIL_OPENAPI  path to openapi json
 """

@@ -131,7 +131,7 @@ def draft_out(row) -> dict[str, Any]:
     }
 
 
-def webhook_out(row, *, include_token: bool = False) -> dict[str, Any]:
+def webhook_out(row, *, include_token: bool = False, include_secret: bool = False) -> dict[str, Any]:
     out = {
         "webhook_id": row["webhook_id"],
         "url": row["url"],
@@ -140,12 +140,14 @@ def webhook_out(row, *, include_token: bool = False) -> dict[str, Any]:
         "inbox_ids": _lj(row, "inbox_ids_json"),
         "pod_id": row["workspace_id"],
         "inbox_id": row["inbox_id"],
-        "secret": row["secret"],
         "enabled": bool(row["enabled"]),
         "updated_at": row["updated_at"],
         "created_at": row["created_at"],
         "client_id": row["client_id"],
     }
+    # Secret only on create (include_secret=True). List/GET omit it.
+    if include_secret:
+        out["secret"] = row["secret"]
     # AgentMail polling webhooks expose a long-poll token (we reuse secret).
     if include_token or (row["is_polling"] if "is_polling" in row.keys() else False):
         out["token"] = row["secret"]

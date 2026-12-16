@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 import httpx
 
-BASE = os.environ.get("MAIL_API_BASE", "https://mail.llmworld.net").rstrip("/")
+BASE = os.environ.get("MAIL_API_BASE", "https://agentmail.llmworld.net").rstrip("/")
 SMTP_HOST = os.environ.get("E2E_SMTP_HOST", "127.0.0.1")
 SMTP_PORT = int(os.environ.get("E2E_SMTP_PORT", "25"))
 WAIT = int(os.environ.get("E2E_SYNC_WAIT", "90"))

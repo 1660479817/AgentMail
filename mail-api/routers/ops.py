@@ -15,7 +15,7 @@ from auth import AuthContext, require_auth
 from config import ops_org_ids
 from errors import raise_error
 from serializers import decode_page_token, encode_page_token, inbox_out
-from services.plans import PLAN_LIMITS, VALID_PLANS
+from services.plans import DEFAULT_PLAN, PLAN_LIMITS, VALID_PLANS, normalize_plan
 from timeutil import utc_now
 
 router = APIRouter(tags=["llmworld-ops"], prefix="/v0/extensions/llmworld/ops")
@@ -237,7 +237,7 @@ async def list_organizations(
                     "email": email,
                     "human_email": email,  # ops UI: contact email used for OTP / provision
                     "sample_inboxes": sample,
-                    "plan": _row_get(r, "plan") or "free",
+                    "plan": _row_get(r, "plan") or "default",
                     "points": int(_row_get(r, "points") or 0),
                     "max_inboxes": max_inboxes,
                     "inbox_count": n,
@@ -314,7 +314,7 @@ async def get_organization(
         "verified": bool(r["verified"]),
         "email": email,
         "human_email": email,  # ops UI: contact email used for OTP
-        "plan": _row_get(r, "plan") or "free",
+        "plan": _row_get(r, "plan") or "default",
         "points": int(_row_get(r, "points") or 0),
         "max_inboxes": max_inboxes,
         "mail_domain": "llmworld.net",  # platform domain only; custom domains not enabled
@@ -346,7 +346,16 @@ class PlanBody(BaseModel):
 
 @router.get("/plans")
 async def list_plans(_: AuthContext = Depends(require_ops)):
-    return {"plans": PLAN_LIMITS, "valid": sorted(VALID_PLANS)}
+    """Product plans: default (signup) + pro + vip; custom freezes numbers."""
+    return {
+        "plans": PLAN_LIMITS,
+        "valid": sorted(VALID_PLANS),
+        "default": DEFAULT_PLAN,
+        "aliases": {"free": "default", "standard": "default", "business": "pro"},
+        "notes": {
+            "vip": "unlimited mailboxes (max_inboxes=-1); daily_send_limit=0 and storage_quota_bytes=0 mean unlimited",
+        },
+    }
 
 
 @router.patch("/organizations/{user_id}/plan")
@@ -357,12 +366,14 @@ async def set_organization_plan(
     _: AuthContext = Depends(require_ops),
 ):
     store = _store(request)
-    plan = (body.plan or "").lower().strip()
-    if plan not in VALID_PLANS:
+    try:
+        plan = normalize_plan(body.plan)
+    except KeyError:
         raise_error(
             422,
             "validation_error",
-            f"plan must be one of {sorted(VALID_PLANS)}",
+            f"plan must be one of {sorted(VALID_PLANS)} "
+            f"(aliases: free/standard→default, business→pro; vip=unlimited)",
             code="invalid_plan",
         )
     with store.conn() as c:

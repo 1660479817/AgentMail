@@ -1,87 +1,146 @@
-const STATUS_LABELS: Record<string, string> = {
-  active: '可用',
-  exhausted: '已用尽',
-  expired: '已过期',
-  revoked: '已作废',
-  disabled: '已禁用',
-  pending: '待确认',
+import { consoleCopy } from '@/i18n/console'
+import { localeFor, type Lang } from '@/i18n/storage'
+
+/** API status → localized label */
+export function statusLabel(status: string, lang: Lang = 'en'): string {
+  return consoleCopy[lang].status[status] || status
 }
 
-/** API 状态码 → 中文 */
-export function statusLabel(status: string): string {
-  return STATUS_LABELS[status] || status
+function part(
+  d: Date,
+  locale: string,
+  type: Intl.DateTimeFormatPartTypes,
+  options: Intl.DateTimeFormatOptions,
+): string {
+  return (
+    new Intl.DateTimeFormat(locale, options)
+      .formatToParts(d)
+      .find((p) => p.type === type)?.value ?? ''
+  )
 }
 
-/** ISO 时间 → 本地可读（Asia/Shanghai，含秒，偏运维） */
-export function formatDateTime(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'Asia/Shanghai',
+/** yyyy/MM/dd in the viewer's local timezone. */
+function formatYmd(d: Date, locale: string): string {
+  const options: Intl.DateTimeFormatOptions = {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
+  }
+  const y = part(d, locale, 'year', options)
+  const m = part(d, locale, 'month', options)
+  const day = part(d, locale, 'day', options)
+  return `${y}/${m}/${day}`
+}
+
+/** en: "Nov 26, 2026". zh: "2026/11/26". Local timezone. */
+function formatDateValue(d: Date, lang: Lang): string {
+  if (lang === 'zh') return formatYmd(d, 'zh-CN')
+  return new Intl.DateTimeFormat('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
   }).format(d)
 }
 
-/** 相对时间：刚刚 / 今天 14:32 / 昨天 / N 天前 / 日期 */
-export function formatRelativeTime(iso: string | null | undefined): string {
-  if (!iso) return '—'
+function formatClock(d: Date, lang: Lang, withSeconds: boolean): string {
+  const options: Intl.DateTimeFormatOptions = {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    ...(withSeconds ? { second: '2-digit' as const } : {}),
+  }
+  const locale = localeFor(lang)
+  const hh = part(d, locale, 'hour', options)
+  const mm = part(d, locale, 'minute', options)
+  if (!withSeconds) return `${hh}:${mm}`
+  const ss = part(d, locale, 'second', options)
+  return `${hh}:${mm}:${ss}`
+}
+
+function timeZoneShort(d: Date, lang: Lang): string {
+  try {
+    return part(d, localeFor(lang), 'timeZoneName', { timeZoneName: 'short' })
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * ISO time → local date + 24h clock.
+ * en: "Nov 26, 2026, 16:04:12". zh: "2026/11/26 16:04:12".
+ */
+export function formatDateTime(
+  iso: string | null | undefined,
+  lang: Lang = 'en',
+): string {
+  if (!iso) return consoleCopy[lang].common.emDash
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const date = formatDateValue(d, lang)
+  const clock = formatClock(d, lang, true)
+  return lang === 'zh' ? `${date} ${clock}` : `${date}, ${clock}`
+}
+
+/** Absolute local time plus short timezone, for title/tooltip. */
+export function formatZonedTitle(
+  iso: string | null | undefined,
+  lang: Lang = 'en',
+): string | undefined {
+  if (!iso) return undefined
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return undefined
+  const when = formatDateTime(iso, lang)
+  const zone = timeZoneShort(d, lang)
+  return zone ? `${when} (${zone})` : when
+}
+
+/** Relative time. Calendar day boundaries follow the viewer's local timezone. */
+export function formatRelativeTime(
+  iso: string | null | undefined,
+  lang: Lang = 'en',
+): string {
+  const t = consoleCopy[lang]
+  if (!iso) return t.common.emDash
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
 
   const now = Date.now()
   const diffSec = Math.round((now - d.getTime()) / 1000)
-  if (diffSec < 60) return '刚刚'
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`
+  if (diffSec < 60) return t.relative.justNow
+  if (diffSec < 3600) {
+    return t.relative.minutesAgo.replace('{n}', String(Math.floor(diffSec / 60)))
+  }
 
   const fmtDay = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Shanghai',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  })
-  const fmtHm = new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'Asia/Shanghai',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
   })
   const today = fmtDay.format(new Date(now))
   const that = fmtDay.format(d)
-  if (that === today) return `今天 ${fmtHm.format(d)}`
+  const hm = formatClock(d, lang, false)
+  if (that === today) return t.relative.todayAt.replace('{t}', hm)
 
   const yest = fmtDay.format(new Date(now - 86400000))
-  if (that === yest) return `昨天 ${fmtHm.format(d)}`
+  if (that === yest) return t.relative.yesterdayAt.replace('{t}', hm)
 
   const diffDay = Math.floor(diffSec / 86400)
-  if (diffDay < 7) return `${diffDay} 天前`
+  if (diffDay < 7) {
+    return t.relative.daysAgo.replace('{n}', String(diffDay))
+  }
 
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'Asia/Shanghai',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(d)
+  return lang === 'zh'
+    ? `${formatDateValue(d, lang)} ${hm}`
+    : `${formatDateValue(d, lang)}, ${hm}`
 }
 
-/** ISO 时间 → 仅日期 */
-export function formatDate(iso: string | null | undefined): string {
-  if (!iso) return '—'
+/** ISO time → date only, in the viewer's local timezone. */
+export function formatDate(
+  iso: string | null | undefined,
+  lang: Lang = 'en',
+): string {
+  if (!iso) return consoleCopy[lang].common.emDash
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'Asia/Shanghai',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(d)
+  return formatDateValue(d, lang)
 }

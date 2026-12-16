@@ -37,9 +37,9 @@ from routers import (
 from timeutil import utc_now
 
 app = FastAPI(
-    title="llmworld AgentMail-compatible API",
+    title="AgentPost API (AgentMail-compatible wire)",
     version="0.2.0",
-    description="Wire-compatible with AgentMail /v0. Base URL https://mail.llmworld.net",
+    description="AgentPost control plane; wire-compatible with AgentMail /v0. Base URL https://agentmail.llmworld.net",
 )
 
 app.add_middleware(
@@ -95,9 +95,11 @@ def startup() -> None:
     ATTACH_DIR.mkdir(parents=True, exist_ok=True)
     store = Store(DB_PATH)
     store.ensure_bootstrap(DEFAULT_ORG_ID, MAIL_DOMAIN)
-    # Platform org keeps business entitlements for ops / internal use.
+    # Platform org uses the same single-tier account limits as everyone else.
     try:
-        store.apply_plan(DEFAULT_ORG_ID, "business")
+        from services.plans import DEFAULT_PLAN
+
+        store.apply_plan(DEFAULT_ORG_ID, DEFAULT_PLAN)
     except Exception as e:
         print(f"[mail-api] bootstrap plan apply skipped: {e}")
     if LEGACY_ADMIN_DB.exists():

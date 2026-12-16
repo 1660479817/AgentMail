@@ -133,7 +133,12 @@ def unseal_str(value: Optional[str], *, context: str = "") -> Optional[str]:
         return value
     if not value.startswith(PREFIX):
         return value
-    return unseal_bytes(value.encode("ascii"), context=context).decode("utf-8")
+    try:
+        return unseal_bytes(value.encode("ascii"), context=context).decode("utf-8")
+    except Exception:
+        # Corrupt / attacker-supplied enc:v1: prefix must not 500 whole list pages.
+        log.warning("unseal_str failed for context=%s; returning placeholder", context)
+        return "[encrypted:unreadable]"
 
 
 def seal_body_fields(

@@ -52,7 +52,7 @@ async def whoami(request: Request, auth: AuthContext = Depends(require_auth)):
         "inbox_id": auth.inbox_id,
         "name": auth.name,
         "permissions": auth.permissions,
-        "plan": (org["plan"] if org and "plan" in org.keys() and org["plan"] else "free"),
+        "plan": (org["plan"] if org and "plan" in org.keys() and org["plan"] else "default"),
         "verified": bool(org["verified"]) if org else False,
         "inbox_count": inbox_count,
         "max_inboxes": settings.get("max_inboxes"),
@@ -92,7 +92,7 @@ async def get_org(request: Request, auth: AuthContext = Depends(require_auth)):
         "domain_count": 0,  # custom domains stubbed; platform domain is MAIL_DOMAIN
         "max_inboxes": settings.get("max_inboxes"),
         "domain_limit": 0,  # domains stubbed; no user_settings.domain_limit
-        "plan": (org["plan"] if "plan" in org.keys() and org["plan"] else "free"),
+        "plan": (org["plan"] if "plan" in org.keys() and org["plan"] else "default"),
         "points": int(org["points"] or 0) if "points" in org.keys() else 0,
         "settings": {
             k: settings.get(k)
@@ -224,11 +224,16 @@ class AgentVerify(BaseModel):
 
 
 def _issue_and_send_otp(*, store, user_id: str, email: str, existing_otp: str | None, existing_expires: str | None) -> str:
-    """Reuse valid OTP for same address; otherwise mint a new 6-digit code and email it."""
+    """Reuse valid OTP for same address; otherwise mint a new 6-digit code and email it.
+
+    Reusing a code must NOT reset verify_otp_attempts (prevents attempt-budget refresh).
+    Minting a new code resets attempts.
+    """
     now_dt = parse_utc(utc_now())
     exp_dt = parse_utc(existing_expires)
-    if existing_otp and exp_dt and now_dt and exp_dt > now_dt:
-        otp = existing_otp
+    reused = bool(existing_otp and exp_dt and now_dt and exp_dt > now_dt)
+    if reused:
+        otp = existing_otp  # type: ignore[assignment]
         expires_at = existing_expires
     else:
         otp = f"{secrets.randbelow(1_000_000):06d}"
@@ -264,11 +269,18 @@ def _issue_and_send_otp(*, store, user_id: str, email: str, existing_otp: str | 
 
     now = utc_now()
     with store.conn() as c:
-        c.execute(
-            "UPDATE users SET email=?, verify_otp=?, verify_otp_expires_at=?,"
-            " verify_otp_attempts=0, updated_at=? WHERE user_id=?",
-            (email, otp, expires_at, now, user_id),
-        )
+        if reused:
+            c.execute(
+                "UPDATE users SET email=?, verify_otp=?, verify_otp_expires_at=?,"
+                " updated_at=? WHERE user_id=?",
+                (email, otp, expires_at, now, user_id),
+            )
+        else:
+            c.execute(
+                "UPDATE users SET email=?, verify_otp=?, verify_otp_expires_at=?,"
+                " verify_otp_attempts=0, updated_at=? WHERE user_id=?",
+                (email, otp, expires_at, now, user_id),
+            )
     return otp
 
 
@@ -323,6 +335,20 @@ async def attach_human(body: AttachHuman, request: Request, auth: AuthContext = 
         existing_otp = org["verify_otp"] if "verify_otp" in org.keys() else None
         existing_expires = org["verify_otp_expires_at"] if "verify_otp_expires_at" in org.keys() else None
         same_email = (org["email"] or "").lower() == email.lower()
+        attempts = int(org["verify_otp_attempts"] or 0) if "verify_otp_attempts" in org.keys() else 0
+
+    # Do not refresh attempt budget by re-requesting the same OTP after lockout.
+    if same_email and existing_otp:
+        now_dt = parse_utc(utc_now())
+        exp_dt = parse_utc(existing_expires)
+        if exp_dt and now_dt and exp_dt > now_dt and attempts >= OTP_MAX_ATTEMPTS:
+            raise_error(
+                429,
+                "rate_limited",
+                "OTP attempts exhausted; wait for the code to expire before requesting again",
+                code="otp_attempts_exhausted",
+                fix="Wait until the current OTP expires, then call POST /v0/agent/human again",
+            )
 
     _issue_and_send_otp(
         store=store,
@@ -365,7 +391,7 @@ async def verify_agent(
                 fix="POST /v0/agent/human with your email",
             )
         if int(org["verified"] or 0):
-            plan = org["plan"] if "plan" in org.keys() and org["plan"] else "free"
+            plan = org["plan"] if "plan" in org.keys() and org["plan"] else "default"
             return {"organization_id": auth.user_id, "verified": True, "plan": plan}
 
         stored = org["verify_otp"] if "verify_otp" in org.keys() else None

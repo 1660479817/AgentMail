@@ -2,14 +2,14 @@
 """Full IMAP/SMTP compatibility suite vs https://docs.agentmail.to/imap-smtp
 
 Maps AgentMail hosts to llmworld:
-  imap.agentmail.to:993  →  IMAP_HOST (default mail.llmworld.net:993)
-  smtp.agentmail.to:465/587 → SMTP_HOST (default mail.llmworld.net)
+  imap.agentmail.to:993  →  IMAP_HOST (default agentmail.llmworld.net:993)
+  smtp.agentmail.to:465/587 → SMTP_HOST (default agentmail.llmworld.net)
 
 Env:
-  MAIL_API_BASE   default https://mail.llmworld.net
-  IMAP_HOST       default mail.llmworld.net
+  MAIL_API_BASE   default https://agentmail.llmworld.net
+  IMAP_HOST       default agentmail.llmworld.net
   IMAP_PORT       default 993
-  SMTP_HOST       default mail.llmworld.net
+  SMTP_HOST       default agentmail.llmworld.net
   E2E_SYNC_WAIT   seconds to wait for self-mail / IMAP visibility (default 90)
 """
 
@@ -30,10 +30,10 @@ from typing import Any, Callable
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-BASE = os.environ.get("MAIL_API_BASE", "https://mail.llmworld.net").rstrip("/")
-IMAP_HOST = os.environ.get("IMAP_HOST", "mail.llmworld.net")
+BASE = os.environ.get("MAIL_API_BASE", "https://agentmail.llmworld.net").rstrip("/")
+IMAP_HOST = os.environ.get("IMAP_HOST", "agentmail.llmworld.net")
 IMAP_PORT = int(os.environ.get("IMAP_PORT", "993"))
-SMTP_HOST = os.environ.get("SMTP_HOST", "mail.llmworld.net")
+SMTP_HOST = os.environ.get("SMTP_HOST", "agentmail.llmworld.net")
 WAIT = int(os.environ.get("E2E_SYNC_WAIT", "90"))
 HUMAN_EMAIL = os.environ.get("HUMAN_EMAIL", "").strip()
 TAG = uuid.uuid4().hex[:8]

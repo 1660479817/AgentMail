@@ -2,20 +2,21 @@ import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Mail, MoreHorizontal, Pencil, Plus } from 'lucide-react'
 import { motion } from 'motion/react'
-import {
-  AgentConnectModal,
-  ModalShell,
-  agentConnectPrompt,
-} from '@/components/AgentConnectModal'
+import { AgentConnectModal, ModalShell } from '@/components/AgentConnectModal'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { EmptyState, InlineError, PageSkeleton } from '@/components/EmptyState'
+import { PageHeader } from '@/components/PageHeader'
+import { toast } from '@/components/Toast'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { fill, useConsoleCopy } from '@/i18n/console'
+import { useLang } from '@/i18n/lang'
 import { apiFetch } from '@/lib/api'
 import { humanizeError } from '@/lib/errors'
-import { formatDate } from '@/lib/format'
+import { formatDate, formatZonedTitle } from '@/lib/format'
+import { accountQuota, canKeepZero, isUnlimited, quotaEditIssue } from '@/lib/quota'
 import { useAuthStore } from '@/store/auth'
 
 type Inbox = {
@@ -46,7 +47,19 @@ type Me = {
   base_url?: string
 }
 
-type ModalKind = 'nickname' | 'bio' | 'create' | 'connect' | 'quota' | 'retire' | null
+type ModalKind = 'nickname' | 'create' | 'connect' | 'quota' | 'retire' | 'reclaim' | null
+
+function planName(plan: string, lang: 'en' | 'zh') {
+  const key = (plan || 'default').toLowerCase()
+  if (lang === 'zh') {
+    if (key === 'pro') return 'Pro'
+    if (key === 'custom') return '定制'
+    return '标准'
+  }
+  if (key === 'pro') return 'Pro'
+  if (key === 'custom') return 'Custom'
+  return 'Standard'
+}
 
 function formatGiB(bytes?: number | null) {
   const n = Number(bytes || 0)
@@ -54,24 +67,21 @@ function formatGiB(bytes?: number | null) {
   return (n / (1024 * 1024 * 1024)).toFixed(n % (1024 * 1024 * 1024) === 0 ? 0 : 2)
 }
 
-function inboxBio(box: Inbox) {
-  return box.bio || box.metadata?.bio || box.metadata?.intro || ''
-}
-
 export function MailboxesPage() {
   const token = useAuthStore((s) => s.token)
   const ownerEmail = useAuthStore((s) => s.email)
+  const t = useConsoleCopy()
+  const { lang } = useLang()
   const [searchParams, setSearchParams] = useSearchParams()
   const [inboxes, setInboxes] = useState<Inbox[]>([])
   const [me, setMe] = useState<Me | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [reclaiming, setReclaiming] = useState(false)
 
   const [modal, setModal] = useState<ModalKind>(null)
   const [active, setActive] = useState<Inbox | null>(null)
   const [nickValue, setNickValue] = useState('')
-  const [bioValue, setBioValue] = useState('')
   const [sendLimit, setSendLimit] = useState('50')
   const [storageGiB, setStorageGiB] = useState('1')
   const [newUser, setNewUser] = useState('')
@@ -79,9 +89,34 @@ export function MailboxesPage() {
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null)
   const [retireToken, setRetireToken] = useState<string | null>(null)
   const [retireWarning, setRetireWarning] = useState<string | null>(null)
+  const [revealedKey, setRevealedKey] = useState<string | null>(null)
 
   const domain = me?.mail_domain || 'llmworld.net'
-  const baseUrl = me?.base_url || 'https://mail.llmworld.net'
+  const baseUrl = me?.base_url || 'https://agentmail.llmworld.net'
+
+  const pool = accountQuota({
+    accountSend: me?.settings?.daily_send_limit,
+    accountStorage: me?.settings?.storage_quota_bytes,
+    inboxes,
+    maxInboxes: me?.max_inboxes,
+    inboxCount: me?.inbox_count,
+  })
+  // Facts live in the summary; the hint is one prioritized next step.
+  // Inbox count full → only retire. Unlimited send/storage is not "used up".
+  const createBlockHint = (() => {
+    if (pool.atCap) return t.mailboxes.createBlockedInboxCap
+    if (pool.sendShort && pool.storageShort) return t.mailboxes.createBlockedSendAndStorage
+    if (pool.sendShort) return t.mailboxes.createBlockedSend
+    if (pool.storageShort) return t.mailboxes.createBlockedStorage
+    return null
+  })()
+  const createBlocked = createBlockHint != null
+  const sendQuotaLabel = (unlimited: boolean, n: number) =>
+    unlimited ? t.common.unlimited : fill(t.mailboxes.sendAmount, { n })
+  const storageQuotaLabel = (unlimited: boolean, bytes: number) =>
+    unlimited
+      ? t.common.unlimited
+      : fill(t.mailboxes.storageAmount, { n: formatGiB(bytes) })
 
   const load = useCallback(async () => {
     if (!token) return
@@ -98,12 +133,12 @@ export function MailboxesPage() {
     if (!token) return
     let cancelled = false
     load().catch((err) => {
-      if (!cancelled) setError(humanizeError(err, '加载失败'))
+      if (!cancelled) setError(humanizeError(err, t.common.loadFailed))
     })
     return () => {
       cancelled = true
     }
-  }, [token, load])
+  }, [token, load, t.common.loadFailed])
 
   useEffect(() => {
     if (!menuOpenId) return
@@ -113,27 +148,19 @@ export function MailboxesPage() {
   }, [menuOpenId])
 
   useEffect(() => {
-    if (searchParams.get('new') === '1') {
-      setNewUser('')
-      setNewNick('')
-      setModal('create')
-      setError(null)
-      searchParams.delete('new')
-      setSearchParams(searchParams, { replace: true })
-    }
+    if (searchParams.get('new') !== '1') return
+    setNewUser('')
+    setNewNick('')
+    setModal('create')
+    setError(null)
+    searchParams.delete('new')
+    setSearchParams(searchParams, { replace: true })
   }, [searchParams, setSearchParams])
 
   function openNick(box: Inbox) {
     setActive(box)
     setNickValue(box.display_name || '')
     setModal('nickname')
-    setError(null)
-  }
-
-  function openBio(box: Inbox) {
-    setActive(box)
-    setBioValue(inboxBio(box))
-    setModal('bio')
     setError(null)
   }
 
@@ -162,8 +189,10 @@ export function MailboxesPage() {
     setModal(null)
     setActive(null)
     setBusy(false)
+    setReclaiming(false)
     setRetireToken(null)
     setRetireWarning(null)
+    setRevealedKey(null)
   }
 
   async function saveNick() {
@@ -176,30 +205,11 @@ export function MailboxesPage() {
         token,
         { method: 'PATCH', body: JSON.stringify({ display_name: nickValue }) },
       )
-      setNotice('发信昵称已更新')
+      toast(t.mailboxes.nickUpdated)
       closeModal()
       await load()
     } catch (err) {
-      setError(humanizeError(err, '保存失败'))
-      setBusy(false)
-    }
-  }
-
-  async function saveBio() {
-    if (!token || !active) return
-    setBusy(true)
-    setError(null)
-    try {
-      await apiFetch(
-        `/v0/extensions/llmworld/owner/inboxes/${encodeURIComponent(active.inbox_id)}`,
-        token,
-        { method: 'PATCH', body: JSON.stringify({ bio: bioValue }) },
-      )
-      setNotice('身份简介已更新')
-      closeModal()
-      await load()
-    } catch (err) {
-      setError(humanizeError(err, '保存失败'))
+      setError(humanizeError(err, t.common.saveFailed))
       setBusy(false)
     }
   }
@@ -208,12 +218,34 @@ export function MailboxesPage() {
     if (!token || !active) return
     const send = Number(sendLimit)
     const gib = Number(storageGiB)
-    if (!Number.isFinite(send) || send < 0 || !Number.isInteger(send)) {
-      setError('每日发送须为非负整数')
+    const mailboxSendCap = 500
+    const issue = quotaEditIssue({
+      send,
+      gib,
+      currentSend: active.daily_send_limit,
+      currentStorage: active.storage_quota_bytes,
+      accountSend: me?.settings?.daily_send_limit,
+      accountStorage: me?.settings?.storage_quota_bytes,
+      mailboxSendCap,
+    })
+    if (issue === 'send-invalid') {
+      setError(t.mailboxes.sendMustBeInt)
       return
     }
-    if (!Number.isFinite(gib) || gib < 0) {
-      setError('存储须为非负数（GiB）')
+    if (issue === 'send-zero') {
+      setError(t.mailboxes.sendMustBeAtLeastOne)
+      return
+    }
+    if (issue === 'send-cap') {
+      setError(fill(t.mailboxes.sendOverMailboxCap, { n: mailboxSendCap }))
+      return
+    }
+    if (issue === 'storage-invalid') {
+      setError(t.mailboxes.storageMustBeNonNeg)
+      return
+    }
+    if (issue === 'storage-zero') {
+      setError(t.mailboxes.storageMustBePositive)
       return
     }
     setBusy(true)
@@ -230,11 +262,11 @@ export function MailboxesPage() {
           }),
         },
       )
-      setNotice('邮箱配额已更新')
+      toast(t.mailboxes.quotaUpdated)
       closeModal()
       await load()
     } catch (err) {
-      setError(humanizeError(err, '保存失败'))
+      setError(humanizeError(err, t.common.saveFailed))
       setBusy(false)
     }
   }
@@ -243,7 +275,19 @@ export function MailboxesPage() {
     if (!token) return
     const username = newUser.trim().toLowerCase()
     if (!username) {
-      setError('请填写邮箱用户名')
+      setError(t.mailboxes.usernameRequired)
+      return
+    }
+    if (username.length < 7) {
+      setError(t.mailboxes.usernameTooShort)
+      return
+    }
+    if (username.length > 64) {
+      setError(t.mailboxes.usernameTooLong)
+      return
+    }
+    if (createBlockHint) {
+      setError(createBlockHint)
       return
     }
     setBusy(true)
@@ -260,11 +304,11 @@ export function MailboxesPage() {
           }),
         },
       )
-      setNotice(res.message || '邮箱已创建，请查收主人邮箱中的领取链接')
+      toast(res.message || t.mailboxes.createdNotice)
       closeModal()
       await load()
     } catch (err) {
-      setError(humanizeError(err, '创建失败'))
+      setError(humanizeError(err, t.common.createFailed))
       setBusy(false)
     }
   }
@@ -278,11 +322,60 @@ export function MailboxesPage() {
     setMenuOpenId(null)
   }
 
+  function openReclaim(box: Inbox) {
+    setActive(box)
+    setModal('reclaim')
+    setError(null)
+    setMenuOpenId(null)
+  }
+
+  async function copyApiKey(box: Inbox) {
+    if (!token) return
+    setMenuOpenId(null)
+    try {
+      const res = await apiFetch<{ api_key: string }>(
+        `/v0/extensions/llmworld/owner/inboxes/${encodeURIComponent(box.inbox_id)}/api-key`,
+        token,
+      )
+      await navigator.clipboard.writeText(res.api_key)
+      toast(t.inbox.keyCopied)
+    } catch (err) {
+      toast(humanizeError(err, t.inbox.copyKeyFailed), 'error')
+    }
+  }
+
+  async function onReclaim() {
+    if (!token || !active) return
+    setReclaiming(true)
+    setError(null)
+    try {
+      const res = await apiFetch<{ message?: string; api_key?: string }>(
+        `/v0/extensions/llmworld/owner/inboxes/${encodeURIComponent(active.inbox_id)}/reclaim`,
+        token,
+        { method: 'POST' },
+      )
+      if (!res.api_key) {
+        setError(t.inbox.reclaimFailed)
+        return
+      }
+      setRevealedKey(res.api_key)
+      try {
+        await navigator.clipboard.writeText(res.api_key)
+        toast(t.inbox.keyCopied)
+      } catch {
+        toast(t.inbox.copyKeyFailed, 'error')
+      }
+    } catch (err) {
+      setError(humanizeError(err, t.inbox.reclaimFailed))
+    } finally {
+      setReclaiming(false)
+    }
+  }
+
   async function retireStep1() {
     if (!token || !active) return
     setBusy(true)
     setError(null)
-    setNotice(null)
     try {
       const step1 = await apiFetch<{ confirm_token: string; warning?: string }>(
         `/v0/extensions/llmworld/owner/inboxes/${encodeURIComponent(active.inbox_id)}`,
@@ -290,10 +383,10 @@ export function MailboxesPage() {
         { method: 'DELETE' },
       )
       setRetireToken(step1.confirm_token)
-      setRetireWarning(step1.warning || '确认后将永久注销，无法再次创建同名邮箱。')
+      setRetireWarning(t.mailboxes.retireDefaultWarning)
       setBusy(false)
     } catch (err) {
-      setError(humanizeError(err, '注销失败'))
+      setError(humanizeError(err, t.mailboxes.retireFailed))
       setBusy(false)
     }
   }
@@ -308,71 +401,62 @@ export function MailboxesPage() {
         token,
         { method: 'DELETE' },
       )
-      setNotice(`已注销 ${active.email}`)
+      toast(fill(t.mailboxes.retiredNotice, { email: active.email }))
       closeModal()
       await load()
     } catch (err) {
-      setError(humanizeError(err, '注销失败'))
+      setError(humanizeError(err, t.mailboxes.retireFailed))
       setBusy(false)
     }
   }
 
-  const atCap =
-    me != null && me.max_inboxes >= 0 && me.inbox_count >= me.max_inboxes
-
   return (
     <div className="w-full space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-[24px] font-semibold tracking-tight text-[#1f1f1f]">
-            邮箱管理
-          </h1>
-          {me?.settings ? (
-            <details className="mt-1 text-sm text-[#8b919a]">
-              <summary className="cursor-pointer select-none hover:text-[#5c6675]">
-                主账号额度（{me.plan}）：每日 {me.settings.daily_send_limit ?? '—'} 封 · 存储{' '}
-                {formatGiB(me.settings.storage_quota_bytes)} GiB
-              </summary>
-              <p className="mt-1 max-w-2xl leading-relaxed">
-                每日新收件人 {me.settings.daily_new_recipients_limit ?? '—'}（账号级）。发送与存储可在各邮箱间分配，总和不超过主账号额度。
-              </p>
-            </details>
-          ) : null}
-        </div>
-        <Button
-          variant="ink"
-          onClick={openCreate}
-          disabled={atCap}
-          title={atCap ? '已达邮箱上限' : undefined}
-        >
-          <Plus className="h-4 w-4" />
-          新建邮箱
-        </Button>
-      </div>
+      <PageHeader
+        title={t.mailboxes.title}
+        description={
+          me?.settings
+            ? fill(t.mailboxes.planQuotaSummary, {
+                plan: planName(me.plan, lang),
+                send:
+                  me.settings.daily_send_limit == null
+                    ? t.common.emDash
+                    : sendQuotaLabel(pool.sendUnlimited, pool.accountTotalSend),
+                storage:
+                  me.settings.storage_quota_bytes == null
+                    ? t.common.emDash
+                    : storageQuotaLabel(pool.storageUnlimited, pool.accountTotalStorage),
+              })
+            : undefined
+        }
+        actions={
+          <Button variant="primary" onClick={openCreate}>
+            <Plus className="h-4 w-4" />
+            {t.mailboxes.newInbox}
+          </Button>
+        }
+      />
 
       {error && !modal ? <InlineError message={error} onRetry={() => load().catch((err) => setError(humanizeError(err)))} /> : null}
-      {notice ? (
-        <p className="rounded-xl bg-[#ecfdf5] px-4 py-3 text-sm text-emerald-700">{notice}</p>
-      ) : null}
 
       {!me && inboxes.length === 0 ? (
         <PageSkeleton rows={2} />
       ) : inboxes.length === 0 ? (
         <EmptyState
           icon={<Mail className="h-6 w-6" />}
-          title="还没有邮箱"
-          description="新建一个 *@llmworld.net 地址，或通过 Agent 一键接入开通。"
+          title={t.mailboxes.emptyTitle}
+          description={t.mailboxes.emptyDesc}
           action={
-            <Button variant="ink" size="sm" onClick={openCreate} disabled={atCap}>
+            <Button variant="ink" size="sm" onClick={openCreate}>
               <Plus className="h-3.5 w-3.5" />
-              新建邮箱
+              {t.mailboxes.newInbox}
             </Button>
           }
         />
       ) : (
         <div className="space-y-3">
           {inboxes.map((box, i) => {
-            const bio = inboxBio(box)
+            const connected = Boolean(box.metadata?.agent_connected)
             return (
               <motion.div
                 key={box.inbox_id}
@@ -383,36 +467,38 @@ export function MailboxesPage() {
                 <Card className="overflow-hidden border-[#e8eaed] shadow-none">
                   <CardContent className="p-5 md:p-6">
                     <div className="flex items-start gap-3">
-                      <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#eef4ff] text-[var(--color-primary)]">
+                      <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-paper-200 text-text-2">
                         <Mail className="h-4 w-4" />
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="break-all text-[16px] font-semibold text-[#1f1f1f]">
+                          <div className="min-w-0 space-y-1">
+                            <p className="break-all text-[16px] font-semibold leading-snug text-[#1f1f1f]">
                               {box.email}
-                            </div>
+                            </p>
                             <button
                               type="button"
                               onClick={() => openNick(box)}
-                              className="mt-0.5 inline-flex items-center gap-1 text-[15px] text-[#6b7280] hover:text-[var(--color-primary)]"
+                              className="flex max-w-full items-center gap-1 text-left text-[14px] text-[#6b7280] hover:text-accent"
                             >
-                              {box.display_name || '未设置昵称'}
-                              <Pencil className="h-3 w-3 opacity-50" />
+                              <span className="truncate">
+                                {box.display_name || t.mailboxes.noNickname}
+                              </span>
+                              <Pencil className="h-3 w-3 shrink-0 opacity-50" />
                             </button>
                           </div>
                           <div className="relative flex shrink-0 items-center gap-2">
                             <Button
-                              variant="ink"
+                              variant={connected ? 'outline' : 'ink'}
                               size="sm"
                               onClick={() => openConnect(box)}
                             >
-                              接入 Agent
+                              {connected ? t.inbox.viewConnect : t.inbox.connectAgent}
                             </Button>
                             <button
                               type="button"
-                              className="rounded-lg p-2 text-[#8b919a] hover:bg-[#f0f1f3] hover:text-[#1f1f1f]"
-                              aria-label="更多"
+                              className="rounded-lg p-2 text-text-3 hover:bg-[#f0f1f3] hover:text-[#1f1f1f]"
+                              aria-label={t.common.more}
                               onClick={(e) => {
                                 e.stopPropagation()
                                 setMenuOpenId((id) =>
@@ -424,50 +510,60 @@ export function MailboxesPage() {
                             </button>
                             {menuOpenId === box.inbox_id ? (
                               <div
-                                className="absolute right-0 top-full z-10 mt-1 min-w-[140px] rounded-xl border border-[#e8eaed] bg-white py-1 shadow-lg"
+                                className="absolute right-0 top-full z-10 mt-1 min-w-[160px] rounded-xl border border-[#e8eaed] bg-white py-1 shadow-lg"
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 <button
                                   type="button"
-                                  className="block w-full px-3 py-2 text-left text-[15px] text-[#3c424d] hover:bg-[#f7f8fa]"
-                                  onClick={() => openQuota(box)}
+                                  className="block w-full px-3 py-2 text-left text-sm text-[#1f1f1f] hover:bg-[#f7f8fa]"
+                                  onClick={() => void copyApiKey(box)}
                                 >
-                                  调整配额
+                                  {t.inbox.copyKey}
                                 </button>
                                 <button
                                   type="button"
-                                  className="block w-full px-3 py-2 text-left text-[15px] text-[var(--color-destructive)] hover:bg-[#fef2f2]"
+                                  className="block w-full px-3 py-2 text-left text-sm text-[#1f1f1f] hover:bg-[#f7f8fa]"
+                                  onClick={() => openReclaim(box)}
+                                >
+                                  {t.inbox.reclaim}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="block w-full px-3 py-2 text-left text-sm text-[var(--color-destructive)] hover:bg-[#fef2f2]"
                                   onClick={() => openRetire(box)}
                                 >
-                                  注销地址
+                                  {t.mailboxes.retireAddress}
                                 </button>
                               </div>
                             ) : null}
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => openBio(box)}
-                          className="mt-3 block w-full rounded-xl bg-[#f7f8fa] px-3 py-2.5 text-left text-[15px] hover:bg-[#f0f1f3]"
-                        >
-                          <span className={bio ? 'text-[#1f1f1f]' : 'text-[#8b919a]'}>
-                            {bio || '介绍一下这个 Agent 吧'}
-                          </span>
-                          <Pencil className="ml-1.5 inline h-3 w-3 text-[#b0b5bd]" />
-                        </button>
-
                         <div className="mt-3 flex flex-wrap items-center gap-2">
                           <button
                             type="button"
                             onClick={() => openQuota(box)}
                             className="rounded-full bg-[#f0f1f3] px-2.5 py-1 text-[14px] text-[#5c6675] hover:bg-[#e4e7ec]"
+                            title={t.mailboxes.adjustQuota}
                           >
-                            {box.daily_send_limit ?? 50}/天 ·{' '}
-                            {formatGiB(box.storage_quota_bytes)} GiB
+                            {fill(t.mailboxes.quotaChip, {
+                              send: sendQuotaLabel(
+                                isUnlimited(box.daily_send_limit),
+                                Number(box.daily_send_limit ?? 50),
+                              ),
+                              storage: storageQuotaLabel(
+                                isUnlimited(box.storage_quota_bytes),
+                                Number(box.storage_quota_bytes || 0),
+                              ),
+                            })}
                           </button>
-                          <span className="text-[13px] text-[#b0b5bd]">
-                            创建于 {formatDate(box.created_at)}
+                          <span
+                            className="text-[13px] text-text-4"
+                            title={formatZonedTitle(box.created_at, lang)}
+                          >
+                            {fill(t.mailboxes.createdAt, {
+                              date: formatDate(box.created_at, lang),
+                            })}
                           </span>
                         </div>
                       </div>
@@ -482,14 +578,14 @@ export function MailboxesPage() {
 
       {modal === 'nickname' && active ? (
         <ModalShell
-          title="修改发信昵称"
-          desc="该昵称将作为发件人名称展示"
+          title={t.mailboxes.nickModalTitle}
+          desc={t.mailboxes.nickModalDesc}
           onClose={closeModal}
         >
           {error ? (
             <p className="mb-3 text-sm text-[var(--color-destructive)]">{error}</p>
           ) : null}
-          <Label htmlFor="nick">发信昵称</Label>
+          <Label htmlFor="nick">{t.mailboxes.nickLabel}</Label>
           <Input
             id="nick"
             className="mt-1.5"
@@ -499,40 +595,10 @@ export function MailboxesPage() {
           />
           <div className="mt-5 flex justify-end gap-2">
             <Button variant="outline" onClick={closeModal} disabled={busy}>
-              取消
+              {t.common.cancel}
             </Button>
             <Button variant="ink" onClick={saveNick} disabled={busy}>
-              {busy ? '保存中…' : '保存'}
-            </Button>
-          </div>
-        </ModalShell>
-      ) : null}
-
-      {modal === 'bio' && active ? (
-        <ModalShell
-          title="填写身份简介"
-          desc="一句话介绍该 Agent 的身份与用途"
-          onClose={closeModal}
-        >
-          {error ? (
-            <p className="mb-3 text-sm text-[var(--color-destructive)]">{error}</p>
-          ) : null}
-          <textarea
-            className="min-h-[96px] w-full rounded-xl border border-[var(--color-border)] bg-white px-3 py-2 text-sm outline-none focus:border-[#1f1f1f]"
-            placeholder="例如，我是全天候在线客服，你有任何问题都可以向我反馈。"
-            value={bioValue}
-            maxLength={50}
-            onChange={(e) => setBioValue(e.target.value)}
-          />
-          <div className="mt-1 text-right text-xs text-[var(--color-muted-foreground)]">
-            {bioValue.length}/50
-          </div>
-          <div className="mt-4 flex justify-end gap-2">
-            <Button variant="outline" onClick={closeModal} disabled={busy}>
-              取消
-            </Button>
-            <Button variant="ink" onClick={saveBio} disabled={busy}>
-              {busy ? '保存中…' : '保存'}
+              {busy ? t.common.saving : t.common.save}
             </Button>
           </div>
         </ModalShell>
@@ -540,65 +606,69 @@ export function MailboxesPage() {
 
       {modal === 'quota' && active ? (
         <ModalShell
-          title="调整邮箱配额"
-          desc="发送与存储从主账号额度中分配，各邮箱总和不可超过主账号上限。新收件人按主账号统一计数。"
+          title={t.mailboxes.quotaModalTitle}
+          desc={t.mailboxes.quotaModalDesc}
           onClose={closeModal}
         >
           {error ? (
             <p className="mb-3 text-sm text-[var(--color-destructive)]">{error}</p>
           ) : null}
           {me?.settings ? (
-            <p className="mb-3 text-xs text-[#8b919a]">
-              主账号剩余可分配：每日发送约{' '}
-              {Math.max(
-                0,
-                (me.settings.daily_send_limit ?? 0) -
-                  inboxes.reduce(
-                    (n, b) =>
-                      n +
-                      (b.inbox_id === active.inbox_id
-                        ? 0
-                        : Number(b.daily_send_limit ?? 0)),
-                    0,
-                  ),
-              )}{' '}
-              封 · 存储约{' '}
-              {formatGiB(
-                Math.max(
-                  0,
-                  (me.settings.storage_quota_bytes ?? 0) -
-                    inboxes.reduce(
-                      (n, b) =>
-                        n +
-                        (b.inbox_id === active.inbox_id
-                          ? 0
-                          : Number(b.storage_quota_bytes ?? 0)),
-                      0,
-                    ),
-                ),
-              )}{' '}
-              GiB（不含本邮箱当前占用）
-            </p>
+            <ul className="mb-4 space-y-1 rounded-xl bg-[#f7f8fa] px-3.5 py-3 text-[13px] leading-relaxed text-[#5c6675]">
+              <li>
+                {fill(t.mailboxes.quotaAccountTotal, {
+                  send: sendQuotaLabel(pool.sendUnlimited, pool.accountTotalSend),
+                  storage: storageQuotaLabel(pool.storageUnlimited, pool.accountTotalStorage),
+                })}
+              </li>
+              <li>
+                {fill(t.mailboxes.quotaAllocated, {
+                  send: sendQuotaLabel(false, pool.allocatedSend),
+                  storage: storageQuotaLabel(false, pool.allocatedStorage),
+                })}
+              </li>
+              <li className="font-medium text-[#1f1f1f]">
+                {fill(t.mailboxes.quotaAvailable, {
+                  send: sendQuotaLabel(pool.sendUnlimited, pool.availableSend),
+                  storage: storageQuotaLabel(pool.storageUnlimited, pool.availableStorage),
+                })}
+              </li>
+            </ul>
           ) : null}
           <div className="space-y-3">
             <div>
-              <Label htmlFor="send-limit">每日发送（封）</Label>
+              <Label htmlFor="send-limit">{t.mailboxes.dailySendLabel}</Label>
               <Input
                 id="send-limit"
                 type="number"
-                min={0}
+                min={
+                  canKeepZero(active.daily_send_limit, me?.settings?.daily_send_limit)
+                    ? 0
+                    : 1
+                }
+                max={500}
                 step={1}
                 className="mt-1.5"
                 value={sendLimit}
                 onChange={(e) => setSendLimit(e.target.value)}
               />
+              <p className="mt-1 text-[12px] text-text-4">
+                {fill(t.mailboxes.dailySendCapHint, { n: 500 })}
+              </p>
             </div>
             <div>
-              <Label htmlFor="storage-gib">存储（GiB）</Label>
+              <Label htmlFor="storage-gib">{t.mailboxes.storageLabel}</Label>
               <Input
                 id="storage-gib"
                 type="number"
-                min={0}
+                min={
+                  canKeepZero(
+                    active.storage_quota_bytes,
+                    me?.settings?.storage_quota_bytes,
+                  )
+                    ? 0
+                    : 0.01
+                }
                 step={0.1}
                 className="mt-1.5"
                 value={storageGiB}
@@ -608,10 +678,10 @@ export function MailboxesPage() {
           </div>
           <div className="mt-5 flex justify-end gap-2">
             <Button variant="outline" onClick={closeModal} disabled={busy}>
-              取消
+              {t.common.cancel}
             </Button>
             <Button variant="ink" onClick={saveQuota} disabled={busy}>
-              {busy ? '保存中…' : '保存'}
+              {busy ? t.common.saving : t.common.save}
             </Button>
           </div>
         </ModalShell>
@@ -619,16 +689,68 @@ export function MailboxesPage() {
 
       {modal === 'create' ? (
         <ModalShell
-          title="新建邮箱"
-          desc={`将创建 *@${domain} 地址，领取链接发到主人邮箱。默认分配每日 50 封、1 GiB 存储（不超过主账号剩余额度）。`}
+          title={t.mailboxes.createModalTitle}
+          desc={fill(t.mailboxes.createModalDesc, { domain })}
           onClose={closeModal}
         >
           {error ? (
             <p className="mb-3 text-sm text-[var(--color-destructive)]">{error}</p>
           ) : null}
+          {me?.settings ? (
+            <ul className="mb-3 space-y-1 rounded-xl bg-[#f7f8fa] px-3.5 py-3 text-[13px] leading-relaxed text-[#5c6675]">
+              <li
+                className={
+                  pool.atCap ? 'font-medium text-[var(--color-destructive)]' : undefined
+                }
+              >
+                {fill(t.mailboxes.createInboxCount, {
+                  used: me.inbox_count,
+                  max: me.max_inboxes,
+                })}
+              </li>
+              <li>
+                {fill(t.mailboxes.quotaAccountTotal, {
+                  send: sendQuotaLabel(pool.sendUnlimited, pool.accountTotalSend),
+                  storage: storageQuotaLabel(pool.storageUnlimited, pool.accountTotalStorage),
+                })}
+              </li>
+              <li>
+                {fill(t.mailboxes.quotaAllocated, {
+                  send: sendQuotaLabel(false, pool.allocatedSend),
+                  storage: storageQuotaLabel(false, pool.allocatedStorage),
+                })}
+              </li>
+              <li
+                className={
+                  !pool.atCap && (pool.sendShort || pool.storageShort)
+                    ? 'font-medium text-[var(--color-destructive)]'
+                    : 'font-medium text-[#1f1f1f]'
+                }
+              >
+                {fill(t.mailboxes.quotaAvailable, {
+                  send: sendQuotaLabel(pool.sendUnlimited, pool.availableSend),
+                  storage: storageQuotaLabel(pool.storageUnlimited, pool.availableStorage),
+                })}
+              </li>
+            </ul>
+          ) : null}
+          {createBlockHint ? (
+            <p className="mb-3 text-[13px] leading-relaxed text-[var(--color-destructive)]">
+              {createBlockHint}
+            </p>
+          ) : (
+            <p className="mb-3 text-[13px] leading-relaxed text-[#5c6675]">
+              {pool.sendUnlimited && pool.storageUnlimited
+                ? t.mailboxes.createModalAllocUnlimited
+                : fill(t.mailboxes.createModalAlloc, {
+                    send: sendQuotaLabel(pool.sendUnlimited, pool.createAllocSend),
+                    storage: storageQuotaLabel(pool.storageUnlimited, pool.createAllocStorage),
+                  })}
+            </p>
+          )}
           <div className="space-y-3">
             <div>
-              <Label htmlFor="user">用户名</Label>
+              <Label htmlFor="user">{t.mailboxes.usernameLabel}</Label>
               <div className="mt-1.5 flex items-center gap-2">
                 <Input
                   id="user"
@@ -636,32 +758,89 @@ export function MailboxesPage() {
                   onChange={(e) => setNewUser(e.target.value)}
                   placeholder="agent-name"
                   className="font-mono"
+                  minLength={7}
+                  maxLength={64}
+                  disabled={createBlocked}
                 />
                 <span className="shrink-0 text-sm text-[var(--color-muted-foreground)]">
                   @{domain}
                 </span>
               </div>
+              <p className="mt-1 text-[13px] text-text-4">{t.mailboxes.usernameHint}</p>
             </div>
             <div>
-              <Label htmlFor="new-nick">发信昵称（可选）</Label>
+              <Label htmlFor="new-nick">{t.mailboxes.nickOptionalLabel}</Label>
               <Input
                 id="new-nick"
                 className="mt-1.5"
                 value={newNick}
                 onChange={(e) => setNewNick(e.target.value)}
                 maxLength={64}
+                disabled={createBlocked}
               />
             </div>
           </div>
           <div className="mt-5 flex justify-end gap-2">
             <Button variant="outline" onClick={closeModal} disabled={busy}>
-              取消
+              {t.common.cancel}
             </Button>
-            <Button variant="ink" onClick={createInbox} disabled={busy}>
-              {busy ? '创建中…' : '创建'}
+            <Button
+              variant="ink"
+              onClick={createInbox}
+              disabled={busy || createBlocked}
+            >
+              {busy ? t.common.creating : t.common.create}
             </Button>
           </div>
         </ModalShell>
+      ) : null}
+
+      {modal === 'reclaim' && active && revealedKey ? (
+        <ModalShell
+          title={t.inbox.apiKeyLabel}
+          desc={t.inbox.reclaimNotice}
+          onClose={closeModal}
+        >
+          <p className="break-all rounded-xl border border-[#e8eaed] bg-[#f7f8fa] p-3 font-mono text-[13px] leading-5 text-[#1f1f1f] select-all">
+            {revealedKey}
+          </p>
+          <div className="mt-5 flex justify-end gap-2">
+            <Button
+              variant="outline"
+              onClick={() => {
+                void (async () => {
+                  try {
+                    await navigator.clipboard.writeText(revealedKey)
+                    toast(t.inbox.keyCopied)
+                  } catch {
+                    toast(t.inbox.copyKeyFailed, 'error')
+                  }
+                })()
+              }}
+            >
+              {t.inbox.copyKey}
+            </Button>
+            <Button variant="ink" onClick={closeModal}>
+              {t.common.done}
+            </Button>
+          </div>
+        </ModalShell>
+      ) : null}
+
+      {modal === 'reclaim' && active && !revealedKey ? (
+        <ConfirmDialog
+          open
+          destructive
+          busy={reclaiming}
+          title={t.inbox.reclaimTitle}
+          error={error}
+          description={t.inbox.reclaimDesc}
+          confirmLabel={t.inbox.reclaimConfirm}
+          onClose={closeModal}
+          onConfirm={() => {
+            void onReclaim()
+          }}
+        />
       ) : null}
 
       {modal === 'retire' && active ? (
@@ -669,13 +848,17 @@ export function MailboxesPage() {
           open
           destructive
           busy={busy}
-          title={retireToken ? '再次确认注销' : '注销邮箱地址'}
+          title={retireToken ? t.mailboxes.retireConfirmTitle : t.mailboxes.retireTitle}
+          error={error}
           description={
             retireToken
-              ? `${retireWarning || '确认后将永久注销。'}\n\n即将注销 ${active.email}`
-              : `确定注销 ${active.email}？地址将永久退役，无法再次创建同名邮箱。`
+              ? fill(t.mailboxes.retireConfirmDesc, {
+                  warning: retireWarning || t.mailboxes.retireDefaultWarning,
+                  email: active.email,
+                })
+              : fill(t.mailboxes.retireDesc, { email: active.email })
           }
-          confirmLabel={retireToken ? '确认注销' : '继续'}
+          confirmLabel={retireToken ? t.mailboxes.retireConfirmLabel : t.common.continue}
           onClose={closeModal}
           onConfirm={() => {
             if (retireToken) void retireStep2()
@@ -688,15 +871,10 @@ export function MailboxesPage() {
         open={modal === 'connect' && !!active}
         onClose={closeModal}
         baseUrl={baseUrl}
-        prompt={
-          active
-            ? agentConnectPrompt({
-                baseUrl,
-                ownerEmail: me?.email || ownerEmail,
-                inboxEmail: active.email,
-              })
-            : ''
-        }
+        lang={lang}
+        ownerEmail={me?.email || ownerEmail}
+        inboxEmail={active?.email}
+        inboxId={active?.inbox_id}
       />
     </div>
   )

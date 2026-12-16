@@ -7,7 +7,7 @@ import { defineConfig } from 'vite'
 const rootDir = path.dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig({
-  // 公网挂在 https://mail.llmworld.net/ops/
+  // 公网挂在 https://agentmail.llmworld.net/ops/
   base: '/ops/',
   plugins: [react(), tailwindcss()],
   resolve: {
@@ -19,12 +19,12 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/v0': {
-        target: process.env.VITE_DEV_PROXY || 'https://mail.llmworld.net',
+        target: process.env.VITE_DEV_PROXY || 'https://agentmail.llmworld.net',
         changeOrigin: true,
         secure: true,
       },
       '/v1': {
-        target: process.env.VITE_DEV_PROXY || 'https://mail.llmworld.net',
+        target: process.env.VITE_DEV_PROXY || 'https://agentmail.llmworld.net',
         changeOrigin: true,
         secure: true,
       },

@@ -145,7 +145,7 @@ export function OrganizationDetailPage() {
                   {data.verified ? '是' : '否'}
                 </Badge>
               </div>
-              <div>档位：{data.plan || 'free'}</div>
+              <div>额度方案：{data.plan || 'default'}</div>
               <div>
                 平台域名：@{data.mail_domain || 'llmworld.net'}
                 <span className="ml-1 text-xs text-[var(--color-muted-foreground)]">

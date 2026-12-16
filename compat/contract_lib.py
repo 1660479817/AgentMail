@@ -14,7 +14,7 @@ from typing import Any, Optional
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-BASE = os.environ.get("MAIL_API_BASE", "https://mail.llmworld.net").rstrip("/")
+BASE = os.environ.get("MAIL_API_BASE", "https://agentmail.llmworld.net").rstrip("/")
 HUMAN_EMAIL = os.environ.get("HUMAN_EMAIL", "").strip()
 SPEC_PATH = Path(
     os.environ.get(

@@ -27,16 +27,16 @@ rsync -az --delete "$STAGE/attachments/" "$NAS:/opt/mail-api/attachments/"
 rm -rf "$STAGE"
 trap - EXIT
 
-echo "==> [3/7] point mail.llmworld.net → 192.168.3.22 on NAS; rewrite .env"
+echo "==> [3/7] point agentmail.llmworld.net → 192.168.3.22 on NAS; rewrite .env"
 ssh -o BatchMode=yes "$NAS" 'bash -s' <<'REMOTE'
 set -euo pipefail
-# Prefer LAN Mailu (TLS name stays mail.llmworld.net)
+# Prefer LAN Mailu (TLS name stays agentmail.llmworld.net)
 if grep -qE '[[:space:]]mail\.llmworld\.net([[:space:]]|$)' /etc/hosts; then
-  sudo sed -i -E 's/^[0-9.]+[[:space:]]+mail\.llmworld\.net.*/192.168.3.22 mail.llmworld.net/' /etc/hosts
+  sudo sed -i -E 's/^[0-9.]+[[:space:]]+mail\.llmworld\.net.*/192.168.3.22 agentmail.llmworld.net/' /etc/hosts
 else
-  echo '192.168.3.22 mail.llmworld.net' | sudo tee -a /etc/hosts >/dev/null
+  echo '192.168.3.22 agentmail.llmworld.net' | sudo tee -a /etc/hosts >/dev/null
 fi
-getent hosts mail.llmworld.net
+getent hosts agentmail.llmworld.net
 REMOTE
 
 TMPENV=$(mktemp)
@@ -46,10 +46,10 @@ import re
 src = "$TMPENV"
 text = open(src).read()
 repls = [
-    (r'^MAILU_API_BASE=.*', 'MAILU_API_BASE=https://mail.llmworld.net/api/v1'),
-    (r'^SMTP_HOST=.*', 'SMTP_HOST=mail.llmworld.net'),
+    (r'^MAILU_API_BASE=.*', 'MAILU_API_BASE=https://agentmail.llmworld.net/api/v1'),
+    (r'^SMTP_HOST=.*', 'SMTP_HOST=agentmail.llmworld.net'),
     (r'^SMTP_PORT=.*', 'SMTP_PORT=587'),
-    (r'^IMAP_HOST=.*', 'IMAP_HOST=mail.llmworld.net'),
+    (r'^IMAP_HOST=.*', 'IMAP_HOST=agentmail.llmworld.net'),
     (r'^MAIL_API_DIR=.*', 'MAIL_API_DIR=/opt/mail-api'),
     (r'^LEGACY_ADMIN_DB=.*', 'LEGACY_ADMIN_DB=/opt/mail-admin-api/admin.db'),
     (r'^LEGACY_ADMIN_DIR=.*', 'LEGACY_ADMIN_DIR=/opt/mail-admin-api'),
@@ -77,7 +77,7 @@ extra = {
     'INBOUND_SYNC_ENABLED': '1',
     'IMAP_PORT': '993',
     'IMAP_SSL': '1',
-    'PUBLIC_BASE_URL': 'https://mail.llmworld.net',
+    'PUBLIC_BASE_URL': 'https://agentmail.llmworld.net',
     'MAIL_DOMAIN': 'llmworld.net',
     'V1_SHIM_ENABLED': '1',
     'LEGACY_ADMIN_DB': '/opt/mail-admin-api/admin.db',
@@ -95,8 +95,8 @@ ssh -o BatchMode=yes "$NAS" 'bash -s' <<'REMOTE'
 set -euo pipefail
 if [[ -f /opt/mail-admin-api/.env ]]; then
   sed -i \
-    -e 's|^MAILU_API_BASE=.*|MAILU_API_BASE=https://mail.llmworld.net/api/v1|' \
-    -e 's|^SMTP_HOST=.*|SMTP_HOST=mail.llmworld.net|' \
+    -e 's|^MAILU_API_BASE=.*|MAILU_API_BASE=https://agentmail.llmworld.net/api/v1|' \
+    -e 's|^SMTP_HOST=.*|SMTP_HOST=agentmail.llmworld.net|' \
     -e 's|^SMTP_PORT=.*|SMTP_PORT=587|' \
     /opt/mail-admin-api/.env
   chmod 600 /opt/mail-admin-api/.env
@@ -216,8 +216,8 @@ curl -fsS http://127.0.0.1:8091/health; echo
 REMOTE
 
 echo "==> public smoke"
-curl -fsS --max-time 15 https://mail.llmworld.net/health; echo
-curl -fsS --max-time 15 https://mail.llmworld.net/compat/status | head -c 400; echo
-curl -fsS --max-time 15 https://mail.llmworld.net/v0/extensions/llmworld/ops/health; echo
+curl -fsS --max-time 15 https://agentmail.llmworld.net/health; echo
+curl -fsS --max-time 15 https://agentmail.llmworld.net/compat/status | head -c 400; echo
+curl -fsS --max-time 15 https://agentmail.llmworld.net/v0/extensions/llmworld/ops/health; echo
 
 echo "CUTOVER DONE $STAMP"

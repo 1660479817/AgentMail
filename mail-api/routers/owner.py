@@ -79,10 +79,6 @@ class CreateInboxBody(BaseModel):
     bio: Optional[str] = None
 
 
-class UpgradePlanBody(BaseModel):
-    target_plan: str
-
-
 class UpdateProfileBody(BaseModel):
     nickname: Optional[str] = None
     phone: Optional[str] = None
@@ -90,18 +86,61 @@ class UpdateProfileBody(BaseModel):
     company: Optional[str] = None
 
 
+class ContactEmailItem(BaseModel):
+    value: str
+    label: Optional[str] = "work"
+    is_primary: Optional[bool] = False
+
+
 class ContactCreateBody(BaseModel):
-    email: str
+    email: Optional[str] = None
+    emails: Optional[list[ContactEmailItem]] = None
     display_name: Optional[str] = None
+    given_name: Optional[str] = None
+    family_name: Optional[str] = None
+    middle_name: Optional[str] = None
+    nickname: Optional[str] = None
+    organization: Optional[str] = None
+    department: Optional[str] = None
+    job_title: Optional[str] = None
+    relation: Optional[str] = None
     note: Optional[str] = None
+    agent_context: Optional[str] = None
+    preferred_locale: Optional[str] = None
+    timezone: Optional[str] = None
+    formality: Optional[str] = None
+    starred: Optional[bool] = None
+    do_not_contact: Optional[bool] = None
     group_ids: Optional[list[str]] = None
+    tag_ids: Optional[list[str]] = None
 
 
 class ContactUpdateBody(BaseModel):
     email: Optional[str] = None
+    emails: Optional[list[ContactEmailItem]] = None
     display_name: Optional[str] = None
+    given_name: Optional[str] = None
+    family_name: Optional[str] = None
+    middle_name: Optional[str] = None
+    nickname: Optional[str] = None
+    organization: Optional[str] = None
+    department: Optional[str] = None
+    job_title: Optional[str] = None
+    relation: Optional[str] = None
     note: Optional[str] = None
+    agent_context: Optional[str] = None
+    preferred_locale: Optional[str] = None
+    timezone: Optional[str] = None
+    formality: Optional[str] = None
+    starred: Optional[bool] = None
+    do_not_contact: Optional[bool] = None
     group_ids: Optional[list[str]] = None
+    tag_ids: Optional[list[str]] = None
+
+
+class ContactMergeBody(BaseModel):
+    keep_id: str
+    merge_id: str
 
 
 class ContactGroupCreateBody(BaseModel):
@@ -111,6 +150,11 @@ class ContactGroupCreateBody(BaseModel):
 class ContactGroupUpdateBody(BaseModel):
     name: Optional[str] = None
     sort_order: Optional[int] = None
+
+
+class ContactTagCreateBody(BaseModel):
+    name: str
+    color: Optional[str] = None
 
 
 @router.post("/login/request")
@@ -199,14 +243,14 @@ async def delete_avatar(request: Request, owner: dict = Depends(require_owner)):
 
 
 @router.post("/upgrade")
-async def upgrade_plan(
-    body: UpgradePlanBody,
-    request: Request,
-    owner: dict = Depends(require_owner),
-):
-    from services.points import redeem_upgrade
-
-    return redeem_upgrade(_store(request), owner["user_id"], body.target_plan)
+async def upgrade_plan(request: Request, owner: dict = Depends(require_owner)):
+    # Multi-tier plans removed; all accounts share one quota template.
+    raise_error(
+        410,
+        "gone",
+        "Plan upgrades are not available; all accounts share the same limits",
+        code="upgrade_disabled",
+    )
 
 
 @router.get("/overview")
@@ -225,7 +269,9 @@ async def create_inbox(
     request: Request,
     owner: dict = Depends(require_owner),
 ):
-    return owner_console.create_inbox(
+    # provision + SMTP are sync/blocking — keep the event loop free.
+    return await asyncio.to_thread(
+        owner_console.create_inbox,
         _store(request),
         owner["user_id"],
         owner.get("email") or "",
@@ -261,7 +307,8 @@ async def patch_inbox(
             "at least one of display_name, bio, daily_send_limit, storage_quota_bytes required",
             code="validation_error",
         )
-    return owner_console.update_inbox(
+    return await asyncio.to_thread(
+        owner_console.update_inbox,
         _store(request),
         owner["user_id"],
         unquote(inbox_id),
@@ -298,6 +345,7 @@ async def inbox_messages(
     direction: str = "inbound",
     limit: int = 20,
     offset: int = 0,
+    q: Optional[str] = Query(default=None),
 ):
     return owner_console.list_messages(
         _store(request),
@@ -306,6 +354,76 @@ async def inbox_messages(
         direction=direction,
         limit=limit,
         offset=offset,
+        q=q,
+    )
+
+
+@router.get("/inboxes/{inbox_id}/messages/{message_id}")
+async def inbox_message_detail(
+    inbox_id: str,
+    message_id: str,
+    request: Request,
+    owner: dict = Depends(require_owner),
+):
+    return owner_console.get_message(
+        _store(request),
+        owner["user_id"],
+        unquote(inbox_id),
+        unquote(message_id),
+    )
+
+
+class OwnerUpdateMessageBody(BaseModel):
+    add_labels: Optional[list[str]] = None
+    remove_labels: Optional[list[str]] = None
+
+
+@router.patch("/inboxes/{inbox_id}/messages/{message_id}")
+async def inbox_message_patch(
+    inbox_id: str,
+    message_id: str,
+    body: OwnerUpdateMessageBody,
+    request: Request,
+    owner: dict = Depends(require_owner),
+):
+    return owner_console.update_message_labels(
+        _store(request),
+        owner["user_id"],
+        unquote(inbox_id),
+        unquote(message_id),
+        add_labels=body.add_labels,
+        remove_labels=body.remove_labels,
+    )
+
+
+@router.get("/inboxes/{inbox_id}/messages/{message_id}/attachments/{attachment_id}")
+async def inbox_message_attachment(
+    inbox_id: str,
+    message_id: str,
+    attachment_id: str,
+    request: Request,
+    owner: dict = Depends(require_owner),
+    meta: bool = False,
+):
+    from routers.messages import _attachment_response
+
+    _inbox, _row, att = owner_console.get_attachment_meta(
+        _store(request),
+        owner["user_id"],
+        unquote(inbox_id),
+        unquote(message_id),
+        unquote(attachment_id),
+    )
+    accept = (request.headers.get("accept") or "").lower()
+    as_meta = meta or (
+        "application/json" in accept and "octet-stream" not in accept and "*/*" not in accept
+    )
+    return _attachment_response(
+        att,
+        message_id=unquote(message_id),
+        as_meta=as_meta,
+        request=request,
+        inbox_id=unquote(inbox_id),
     )
 
 
@@ -321,22 +439,121 @@ async def inbox_send_quota(
     }
 
 
+def _contact_profile_kwargs(body: Any) -> dict:
+    return {
+        "display_name": body.display_name,
+        "given_name": body.given_name,
+        "family_name": body.family_name,
+        "middle_name": body.middle_name,
+        "nickname": body.nickname,
+        "organization": body.organization,
+        "department": body.department,
+        "job_title": body.job_title,
+        "relation": body.relation,
+        "note": body.note,
+        "agent_context": body.agent_context,
+        "preferred_locale": body.preferred_locale,
+        "timezone": body.timezone,
+        "formality": body.formality,
+        "starred": body.starred,
+        "do_not_contact": body.do_not_contact,
+    }
+
+
 @router.get("/contacts")
 async def list_contacts(
     request: Request,
     owner: dict = Depends(require_owner),
+    inbox_id: str = Query(..., description="Mailbox scope for contacts"),
     group_id: Optional[str] = Query(default=None),
+    tag_id: Optional[str] = Query(default=None),
     ungrouped: bool = Query(default=False),
+    starred: bool = Query(default=False),
+    do_not_contact: Optional[bool] = Query(default=None),
     q: Optional[str] = Query(default=None),
 ):
     return contacts_svc.list_contacts(
         _store(request),
         owner["user_id"],
+        inbox_id=unquote(inbox_id),
         group_id=group_id,
+        tag_id=tag_id,
         ungrouped=ungrouped,
+        starred=starred,
+        do_not_contact=do_not_contact,
         q=q,
         reconcile=True,
     )
+
+
+@router.get("/contacts/export.csv")
+async def export_contacts_csv(
+    request: Request,
+    owner: dict = Depends(require_owner),
+    inbox_id: str = Query(...),
+):
+    from fastapi.responses import PlainTextResponse
+
+    text = contacts_svc.export_csv(
+        _store(request), owner["user_id"], unquote(inbox_id)
+    )
+    return PlainTextResponse(
+        text,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="contacts.csv"'},
+    )
+
+
+@router.post("/contacts/import")
+async def import_contacts_csv(
+    request: Request,
+    owner: dict = Depends(require_owner),
+    inbox_id: str = Query(...),
+    file: UploadFile = File(...),
+):
+    raw = await file.read()
+    try:
+        text = raw.decode("utf-8-sig")
+    except Exception:
+        text = raw.decode("utf-8", errors="replace")
+    return contacts_svc.import_csv(
+        _store(request), owner["user_id"], text, inbox_id=unquote(inbox_id)
+    )
+
+
+@router.post("/contacts/merge")
+async def merge_contacts(
+    body: ContactMergeBody,
+    request: Request,
+    owner: dict = Depends(require_owner),
+    inbox_id: Optional[str] = Query(default=None),
+):
+    return contacts_svc.merge_contacts(
+        _store(request),
+        owner["user_id"],
+        keep_id=body.keep_id,
+        merge_id=body.merge_id,
+        inbox_id=unquote(inbox_id) if inbox_id else None,
+    )
+
+
+@router.get("/contacts/by-email/{email}")
+async def get_contact_by_email(
+    email: str,
+    request: Request,
+    owner: dict = Depends(require_owner),
+    inbox_id: str = Query(...),
+):
+    return contacts_svc.get_contact_by_email(
+        _store(request), owner["user_id"], unquote(email), inbox_id=unquote(inbox_id)
+    )
+
+
+@router.get("/contacts/{contact_id}")
+async def get_contact(
+    contact_id: str, request: Request, owner: dict = Depends(require_owner)
+):
+    return contacts_svc.get_contact(_store(request), owner["user_id"], contact_id)
 
 
 @router.post("/contacts", status_code=201)
@@ -344,14 +561,20 @@ async def create_contact(
     body: ContactCreateBody,
     request: Request,
     owner: dict = Depends(require_owner),
+    inbox_id: str = Query(...),
 ):
+    emails = None
+    if body.emails is not None:
+        emails = [e.model_dump() for e in body.emails]
     return contacts_svc.create_contact(
         _store(request),
         owner["user_id"],
+        inbox_id=unquote(inbox_id),
         email=body.email,
-        display_name=body.display_name,
-        note=body.note,
+        emails=emails,
         group_ids=body.group_ids,
+        tag_ids=body.tag_ids,
+        **_contact_profile_kwargs(body),
     )
 
 
@@ -361,42 +584,62 @@ async def patch_contact(
     body: ContactUpdateBody,
     request: Request,
     owner: dict = Depends(require_owner),
+    inbox_id: Optional[str] = Query(default=None),
 ):
-    if (
-        body.email is None
-        and body.display_name is None
-        and body.note is None
-        and body.group_ids is None
-    ):
+    data = body.model_dump(exclude_unset=True)
+    if not data:
         raise_error(
             400,
             "validation_error",
             "at least one field required",
             code="validation_error",
         )
+    emails = None
+    if "emails" in data and body.emails is not None:
+        emails = [e.model_dump() for e in body.emails]
+    kwargs = _contact_profile_kwargs(body)
+    # Only pass fields that were set
+    set_keys = set(data.keys())
+    profile = {k: v for k, v in kwargs.items() if k in set_keys}
     return contacts_svc.update_contact(
         _store(request),
         owner["user_id"],
         contact_id,
-        email=body.email,
-        display_name=body.display_name,
-        note=body.note,
-        group_ids=body.group_ids,
+        inbox_id=unquote(inbox_id) if inbox_id else None,
+        email=body.email if "email" in set_keys else None,
+        emails=emails,
+        group_ids=body.group_ids if "group_ids" in set_keys else None,
+        tag_ids=body.tag_ids if "tag_ids" in set_keys else None,
+        **profile,
     )
 
 
 @router.delete("/contacts/{contact_id}")
 async def delete_contact(
-    contact_id: str, request: Request, owner: dict = Depends(require_owner)
+    contact_id: str,
+    request: Request,
+    owner: dict = Depends(require_owner),
+    inbox_id: Optional[str] = Query(default=None),
 ):
-    contacts_svc.hide_contact(_store(request), owner["user_id"], contact_id)
+    contacts_svc.hide_contact(
+        _store(request),
+        owner["user_id"],
+        contact_id,
+        inbox_id=unquote(inbox_id) if inbox_id else None,
+    )
     return {"ok": True, "hidden": True}
 
 
 @router.get("/contact-groups")
-async def list_contact_groups(request: Request, owner: dict = Depends(require_owner)):
+async def list_contact_groups(
+    request: Request,
+    owner: dict = Depends(require_owner),
+    inbox_id: str = Query(...),
+):
     return {
-        "groups": contacts_svc.list_groups(_store(request), owner["user_id"]),
+        "groups": contacts_svc.list_groups(
+            _store(request), owner["user_id"], unquote(inbox_id)
+        ),
     }
 
 
@@ -405,8 +648,11 @@ async def create_contact_group(
     body: ContactGroupCreateBody,
     request: Request,
     owner: dict = Depends(require_owner),
+    inbox_id: str = Query(...),
 ):
-    return contacts_svc.create_group(_store(request), owner["user_id"], body.name)
+    return contacts_svc.create_group(
+        _store(request), owner["user_id"], unquote(inbox_id), body.name
+    )
 
 
 @router.patch("/contact-groups/{group_id}")
@@ -415,6 +661,7 @@ async def patch_contact_group(
     body: ContactGroupUpdateBody,
     request: Request,
     owner: dict = Depends(require_owner),
+    inbox_id: Optional[str] = Query(default=None),
 ):
     if body.name is None and body.sort_order is None:
         raise_error(
@@ -427,6 +674,7 @@ async def patch_contact_group(
         _store(request),
         owner["user_id"],
         group_id,
+        inbox_id=unquote(inbox_id) if inbox_id else None,
         name=body.name,
         sort_order=body.sort_order,
     )
@@ -434,9 +682,51 @@ async def patch_contact_group(
 
 @router.delete("/contact-groups/{group_id}")
 async def delete_contact_group(
-    group_id: str, request: Request, owner: dict = Depends(require_owner)
+    group_id: str,
+    request: Request,
+    owner: dict = Depends(require_owner),
+    inbox_id: Optional[str] = Query(default=None),
 ):
-    contacts_svc.delete_group(_store(request), owner["user_id"], group_id)
+    contacts_svc.delete_group(
+        _store(request),
+        owner["user_id"],
+        group_id,
+        inbox_id=unquote(inbox_id) if inbox_id else None,
+    )
+    return {"ok": True, "deleted": True}
+
+
+@router.get("/contact-tags")
+async def list_contact_tags(
+    request: Request,
+    owner: dict = Depends(require_owner),
+    inbox_id: Optional[str] = Query(default=None),
+):
+    return {
+        "tags": contacts_svc.list_tags(
+            _store(request),
+            owner["user_id"],
+            unquote(inbox_id) if inbox_id else None,
+        )
+    }
+
+
+@router.post("/contact-tags", status_code=201)
+async def create_contact_tag(
+    body: ContactTagCreateBody,
+    request: Request,
+    owner: dict = Depends(require_owner),
+):
+    return contacts_svc.create_tag(
+        _store(request), owner["user_id"], body.name, color=body.color
+    )
+
+
+@router.delete("/contact-tags/{tag_id}")
+async def delete_contact_tag(
+    tag_id: str, request: Request, owner: dict = Depends(require_owner)
+):
+    contacts_svc.delete_tag(_store(request), owner["user_id"], tag_id)
     return {"ok": True, "deleted": True}
 
 
@@ -463,6 +753,16 @@ async def reclaim_key(
         user_id=owner["user_id"],
         email=owner.get("email") or "",
         api_key_id=api_key_id,
+    )
+
+
+@router.get("/inboxes/{inbox_id}/api-key")
+async def inbox_api_key(
+    inbox_id: str, request: Request, owner: dict = Depends(require_owner)
+):
+    """Reveal the current inbox API key for copy / Agent connect prompts."""
+    return owner_console.get_inbox_api_key(
+        _store(request), owner["user_id"], unquote(inbox_id)
     )
 
 

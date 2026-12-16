@@ -1,62 +1,138 @@
-import { useState, type ReactNode } from 'react'
-import { Copy, X } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { X } from 'lucide-react'
+import { AgentConnectPanel } from '@/components/AgentConnectPanel'
+import { apiFetch } from '@/lib/api'
+import { copy as marketingCopy, type Lang } from '@/marketing/i18n'
+import { useMarketingLang } from '@/marketing/useMarketingLang'
+import { useAuthStore } from '@/store/auth'
 
-export function agentConnectDocUrl(baseUrl?: string, lang: 'zh' | 'en' = 'zh') {
-  const base = (baseUrl || 'https://mail.llmworld.net').replace(/\/$/, '')
-  return `${base}/app/${lang}/AgentMail.md`
-}
+export {
+  agentConnectBaseUrl,
+  agentConnectDocUrl,
+  agentConnectPrompt,
+  agentConnectShortPrompt,
+  agentLlmsTxtUrl,
+  agentOnboardingUrl,
+} from '@/components/agentConnect'
 
-export function agentConnectPrompt(opts: {
-  baseUrl?: string
-  ownerEmail?: string | null
-  inboxEmail?: string
-} = {}) {
-  const doc = agentConnectDocUrl(opts.baseUrl, 'en')
-  let text = `Please read ${doc} and follow the steps to install and configure Agent Mail for me.`
-  if (opts.ownerEmail) {
-    text += ` Use owner email ${opts.ownerEmail}.`
-  }
-  if (opts.inboxEmail) {
-    text += ` Target Agent mailbox: ${opts.inboxEmail}.`
-  }
-  return text
-}
+const FOCUSABLE =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 export function ModalShell({
   title,
   desc,
   onClose,
   children,
+  footer,
   wide,
+  closeLabel = 'Close',
 }: {
   title: string
   desc?: ReactNode
   onClose: () => void
   children: ReactNode
+  footer?: ReactNode
   wide?: boolean
+  closeLabel?: string
 }) {
+  const titleId = useId()
+  const descId = useId()
+  const panelRef = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
+  useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const panel = panelRef.current
+    panel?.focus()
+
+    function focusables() {
+      if (!panel) return []
+      return Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+        (el) => !el.hasAttribute('disabled'),
+      )
+    }
+
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        onCloseRef.current()
+        return
+      }
+      if (e.key !== 'Tab' || !panel) return
+      const nodes = focusables()
+      if (!nodes.length) {
+        e.preventDefault()
+        panel.focus()
+        return
+      }
+      const first = nodes[0]
+      const last = nodes[nodes.length - 1]
+      const active = document.activeElement
+      if (e.shiftKey && (active === first || !panel.contains(active))) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
+
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.body.style.overflow = prevOverflow
+      previouslyFocused?.focus?.()
+    }
+  }, [])
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4">
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-ink-950/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-6"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onCloseRef.current()
+      }}
+    >
       <div
+        ref={panelRef}
         role="dialog"
-        className={`relative w-full rounded-2xl bg-white p-6 shadow-2xl ${wide ? 'max-w-lg' : 'max-w-md'}`}
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={desc ? descId : undefined}
+        tabIndex={-1}
+        className={`relative flex max-h-[min(94vh,840px)] w-full flex-col overflow-hidden overscroll-contain rounded-t-xl bg-white shadow-2 outline-none sm:rounded-xl ${wide ? 'max-w-[720px]' : 'max-w-[440px]'}`}
       >
-        <button
-          type="button"
-          onClick={onClose}
-          className="absolute right-4 top-4 rounded-md p-1 text-[var(--color-muted-foreground)] hover:bg-[var(--color-muted)]"
-          aria-label="关闭"
-        >
-          <X className="h-4 w-4" />
-        </button>
-        <h2 className="pr-8 text-lg font-semibold tracking-tight">{title}</h2>
-        {desc ? (
-          <div className="mt-1.5 text-sm leading-relaxed text-[var(--color-muted-foreground)]">
-            {desc}
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-line px-6 pb-4 pt-5 sm:px-7 sm:pt-6">
+          <div className="min-w-0 pr-2">
+            <h2
+              id={titleId}
+              className="text-xl font-semibold leading-[26px] tracking-tight text-text-1"
+            >
+              {title}
+            </h2>
+            {desc ? (
+              <div id={descId} className="mt-1 text-[13px] leading-[18px] text-text-3">
+                {desc}
+              </div>
+            ) : null}
           </div>
+          <button
+            type="button"
+            onClick={() => onCloseRef.current()}
+            className="shrink-0 rounded-full p-2 text-text-3 transition-colors hover:bg-paper-100 hover:text-text-1"
+            aria-label={closeLabel}
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 py-5 sm:px-7">
+          {children}
+        </div>
+        {footer ? (
+          <div className="shrink-0 border-t border-line bg-paper-50 px-6 py-4 sm:px-7">{footer}</div>
         ) : null}
-        <div className="mt-4">{children}</div>
       </div>
     </div>
   )
@@ -65,86 +141,85 @@ export function ModalShell({
 export function AgentConnectModal({
   open,
   onClose,
-  prompt,
   baseUrl,
+  ownerEmail,
+  inboxEmail,
+  inboxId,
+  apiKey: apiKeyProp,
+  lang: langProp,
 }: {
   open: boolean
   onClose: () => void
-  prompt: string
   baseUrl?: string
+  /** Prefill / lock owner email (console). Marketing asks in the modal. */
+  ownerEmail?: string | null
+  inboxEmail?: string
+  /** When set with an owner session, fetch and embed the inbox API key. */
+  inboxId?: string | null
+  /** Optional preloaded key (skips fetch). */
+  apiKey?: string | null
+  /** Override marketing lang (console should pass `zh`). */
+  lang?: Lang
 }) {
-  const [copied, setCopied] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const docZh = agentConnectDocUrl(baseUrl, 'zh')
-  const docEn = agentConnectDocUrl(baseUrl, 'en')
+  const { lang: marketingLang } = useMarketingLang()
+  const lang = langProp ?? marketingLang
+  const t = marketingCopy[lang].connect
+  const token = useAuthStore((s) => s.token)
+  const [apiKey, setApiKey] = useState<string | null>(apiKeyProp || null)
+  const [loadingKey, setLoadingKey] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    if (apiKeyProp) {
+      setApiKey(apiKeyProp)
+      return
+    }
+    if (!token || !inboxId) {
+      setApiKey(null)
+      return
+    }
+    let cancelled = false
+    setLoadingKey(true)
+    apiFetch<{ api_key: string }>(
+      `/v0/extensions/llmworld/owner/inboxes/${encodeURIComponent(inboxId)}/api-key`,
+      token,
+    )
+      .then((res) => {
+        if (!cancelled) setApiKey(res.api_key || null)
+      })
+      .catch(() => {
+        if (!cancelled) setApiKey(null)
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingKey(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, apiKeyProp, inboxId, token])
 
   if (!open) return null
 
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(prompt)
-      setCopied(true)
-      setError(null)
-      window.setTimeout(() => setCopied(false), 2000)
-    } catch {
-      setError('复制失败，请手动选中提示词复制')
-    }
-  }
-
   return (
     <ModalShell
-      title="Agent 一键接入"
-      desc="把提示词发给 Agent，按引导完成注册与配置。"
-      onClose={() => {
-        setCopied(false)
-        setError(null)
-        onClose()
-      }}
+      title={t.title}
+      desc={apiKey ? t.descWithKey : t.desc}
+      closeLabel={t.close}
+      onClose={onClose}
       wide
     >
-      <ol className="mb-4 space-y-2 rounded-xl bg-[#f7f8fa] px-4 py-3 text-[15px] leading-relaxed text-[#4b5563]">
-        <li>
-          <span className="font-medium text-[#1f1f1f]">1.</span> 复制下方提示词
-        </li>
-        <li>
-          <span className="font-medium text-[#1f1f1f]">2.</span> 粘贴到 Agent
-          对话窗口，按引导完成
-        </li>
-        <li>
-          <span className="font-medium text-[#1f1f1f]">3.</span> 回到本控制台刷新，查看邮箱状态
-        </li>
-      </ol>
-
-      {error ? (
-        <p className="mb-3 text-sm text-[var(--color-destructive)]">{error}</p>
-      ) : null}
-      <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-xl bg-[#f5f6f8] px-4 py-3 text-[15px] leading-relaxed text-[#333]">
-        {prompt}
-      </pre>
-      <Button variant="ink" className="mt-5 h-11 w-full text-[16px]" onClick={copy}>
-        <Copy className="h-4 w-4" />
-        {copied ? '已复制' : '复制提示词'}
-      </Button>
-      <p className="mt-3 text-center text-[14px] text-[#8b919a]">
-        说明文档：{' '}
-        <a
-          href={docZh}
-          target="_blank"
-          rel="noreferrer"
-          className="text-[var(--color-primary)] hover:underline"
-        >
-          中文
-        </a>
-        {' · '}
-        <a
-          href={docEn}
-          target="_blank"
-          rel="noreferrer"
-          className="text-[var(--color-primary)] hover:underline"
-        >
-          English
-        </a>
-      </p>
+      {loadingKey ? (
+        <p className="text-sm text-[var(--color-muted-foreground)]">{t.loadingKey}</p>
+      ) : (
+        <AgentConnectPanel
+          baseUrl={baseUrl}
+          ownerEmail={ownerEmail}
+          inboxEmail={inboxEmail}
+          apiKey={apiKey}
+          lang={lang}
+          tone="light"
+        />
+      )}
     </ModalShell>
   )
 }

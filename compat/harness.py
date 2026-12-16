@@ -9,7 +9,7 @@ import sys
 import urllib.error
 import urllib.request
 
-BASE = os.environ.get("MAIL_API_BASE", "https://mail.llmworld.net").rstrip("/")
+BASE = os.environ.get("MAIL_API_BASE", "https://agentmail.llmworld.net").rstrip("/")
 HUMAN_EMAIL = os.environ.get("HUMAN_EMAIL", "1660479817@qq.com")
 OTP_CODE = os.environ.get("OTP_CODE", "").strip()
 NAS_HOST = os.environ.get("DEPLOY_NAS_HOST", "cs-nas-knot")

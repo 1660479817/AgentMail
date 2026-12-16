@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
@@ -19,3 +20,13 @@ export const useAuthStore = create<AuthState>()(
     { name: 'llmworld-owner-auth' },
   ),
 )
+
+/** 等 localStorage 回填完成，避免 /login 首屏误判未登录或跳转闪一下 */
+export function useAuthHydrated() {
+  const [hydrated, setHydrated] = useState(() => useAuthStore.persist.hasHydrated())
+  useEffect(() => {
+    if (hydrated) return
+    return useAuthStore.persist.onFinishHydration(() => setHydrated(true))
+  }, [hydrated])
+  return hydrated
+}

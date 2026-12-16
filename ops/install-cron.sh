@@ -13,7 +13,11 @@ usage() {
 [[ "$ROLE" == "hw" || "$ROLE" == "nas" ]] || usage
 
 TMP=$(mktemp)
-crontab -l 2>/dev/null | grep -v 'llmworld-mail-ops' >"$TMP" || true
+# Drop prior installs: marker comment AND the concrete job scripts (lines lack the marker).
+crontab -l 2>/dev/null \
+  | grep -v 'llmworld-mail-ops' \
+  | grep -vE "$OPS_DIR/(check-health|backup-admin-db|check-dkim|check-tunnel|backup-mailu|cleanup-retention)\\.sh" \
+  >"$TMP" || true
 
 if [[ "$ROLE" == "hw" ]]; then
   cat >>"$TMP" <<EOF

@@ -113,13 +113,23 @@ def put_key(
             (now, inbox_id, kid),
         )
         existing = c.execute(
-            "SELECT kid, revoked FROM crypto_keys WHERE kid=?", (kid,)
+            "SELECT kid, revoked, user_id, inbox_id FROM crypto_keys WHERE kid=?", (kid,)
         ).fetchone()
         if existing:
+            if str(existing["user_id"]) != str(user_id):
+                from errors import raise_error
+
+                raise_error(
+                    409,
+                    "conflict",
+                    "kid already registered to another organization",
+                    code="crypto_kid_conflict",
+                )
+            # Owner may re-activate / refresh key material for the same kid.
             c.execute(
-                "UPDATE crypto_keys SET inbox_id=?, user_id=?, alg=?, public_key=?,"
-                " revoked=0, rotated_at=? WHERE kid=?",
-                (inbox_id, user_id, alg, public_key.strip(), now, kid),
+                "UPDATE crypto_keys SET inbox_id=?, alg=?, public_key=?,"
+                " revoked=0, rotated_at=? WHERE kid=? AND user_id=?",
+                (inbox_id, alg, public_key.strip(), now, kid, user_id),
             )
         else:
             c.execute(

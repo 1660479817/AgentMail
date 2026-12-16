@@ -87,10 +87,29 @@ else:
             break
     else:
         raise SystemExit("cannot find insertion point in mail-api")
+
+# 未知路径回首页（不再进 Mailu /admin → /sso/login；也不再强制 /app/）
+text = p.read_text()
+for old, new in (
+    ("    location / { return 302 /admin/; }", "    location / { return 301 /; }"),
+    ("    location / { return 301 /app/; }", "    location / { return 301 /; }"),
+):
+    if old in text:
+        text = text.replace(old, new, 1)
+        p.write_text(text)
+        print(f"catch-all updated → /")
+        break
+else:
+    if "location / { return 301 /; }" in text:
+        print("catch-all already → /")
+    else:
+        print("warn: catch-all marker not found; check sites-enabled/mail-api")
 PY
 nginx -t
 systemctl reload nginx
-echo "owner console: https://mail.llmworld.net/app/"
+echo "owner console: https://agentmail.llmworld.net/"
 curl -sS -o /dev/null -w "local:%{http_code}\n" http://127.0.0.1:8092/
-curl -skS -o /dev/null -w "public:%{http_code}\n" https://127.0.0.1/app/ -H 'Host: mail.llmworld.net'
+curl -skS -o /dev/null -w "root:%{http_code}\n" https://127.0.0.1/ -H 'Host: agentmail.llmworld.net'
+curl -skS -o /dev/null -w "login:%{http_code}\n" https://127.0.0.1/login -H 'Host: agentmail.llmworld.net'
+curl -skS -o /dev/null -w "old_app:%{http_code} redirect:%{redirect_url}\n" https://127.0.0.1/app/ -H 'Host: agentmail.llmworld.net'
 EOF

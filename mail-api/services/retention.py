@@ -151,29 +151,31 @@ def ensure_storage_room(
                     "SELECT * FROM inboxes WHERE inbox_id=? COLLATE NOCASE", (inbox_id,)
                 ).fetchone()
         inbox_quota = inbox_storage_limit(inbox_row, store, user_id)
-        while True:
-            total = _inbox_storage_bytes(store, inbox_id)
-            target = max(0, inbox_quota - need)
-            if total <= target:
-                break
-            with store.conn() as c:
-                rows = c.execute(
-                    "SELECT message_id, inbox_id, thread_id, size FROM messages"
-                    " WHERE inbox_id=? COLLATE NOCASE ORDER BY timestamp ASC LIMIT 50",
-                    (inbox_id,),
-                ).fetchall()
-            if not rows:
-                break
-            batch: list[Any] = []
-            running = total
-            for r in rows:
-                if running <= target:
+        # <=0 means unlimited for this mailbox — do not evict (matches account-level sentinel).
+        if inbox_quota > 0:
+            while True:
+                total = _inbox_storage_bytes(store, inbox_id)
+                target = max(0, inbox_quota - need)
+                if total <= target:
                     break
-                batch.append(r)
-                running -= int(r["size"] or 0)
-            if not batch:
-                break
-            removed += delete_messages(store, batch)
+                with store.conn() as c:
+                    rows = c.execute(
+                        "SELECT message_id, inbox_id, thread_id, size FROM messages"
+                        " WHERE inbox_id=? COLLATE NOCASE ORDER BY timestamp ASC LIMIT 50",
+                        (inbox_id,),
+                    ).fetchall()
+                if not rows:
+                    break
+                batch: list[Any] = []
+                running = total
+                for r in rows:
+                    if running <= target:
+                        break
+                    batch.append(r)
+                    running -= int(r["size"] or 0)
+                if not batch:
+                    break
+                removed += delete_messages(store, batch)
 
     if settings_quota <= 0:
         return removed

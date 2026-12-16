@@ -6,17 +6,17 @@
 
 本库是控制面元数据（用户、工作区、邮箱、鉴权、配额、API 投影等）。**邮件实体不在本库**，真相在 Mailu。运营台只读本库（`/v0/extensions/llmworld/ops`）。
 
-### 产品模型 vs AgentMail 线名
+### 产品模型 vs AgentPost 线名
 
-| DB | AgentMail API 线名 |
+| DB | AgentPost API 线名 |
 |----|-------------------|
 | `users.user_id` | `organization_id` |
 | `workspaces.workspace_id` | `pod_id` |
 | `users.email` | human / 绑定邮箱（`/v0/agent/human`） |
 
-路径仍用 `/v0/organizations`、`/v0/pods` 等 AgentMail 路径；库内表名为 `users` / `workspaces`。
+路径仍用 `/v0/organizations`、`/v0/pods` 等 AgentPost 路径；库内表名为 `users` / `workspaces`。
 
-### Agent 开户（标准 AgentMail）
+### Agent 开户（标准 AgentPost）
 
 ```
 POST /v0/agent/sign-up   → 新建 users + user_settings + workspaces(default) + api_keys
@@ -31,15 +31,16 @@ OTP：24h 有效、最多 10 次错误尝试；同邮箱未过期则重发同一
 
 **邮件策略**（`services/mail_policy.py`）：local-part 规则与保留字；删箱退役；发信 50 收件人 / 附件 10×10MB≤25MB / 禁可执行；冷启动须 unsubscribe；日新收件人配额；入站 SPF/DKIM/DMARC fail 剥壳且不触发 `message.received`；bounce/complaint 自动 outbound block。
 
-**档位模板**（`services/plans.py` → 写入 `user_settings` 主账号总额）：
+**档位模板**（`services/plans.py` → `PLAN_LIMITS` → 写入 `user_settings` 主账号总额）：
 
-| plan | max_inboxes | daily_send | daily_new_recipients | storage | retention |
-|------|------------:|-----------:|---------------------:|--------:|----------:|
-| free | 1 | 50 | 50 | 1 GiB | 7d |
-| pro | 3 | 100 | 100 | 5 GiB | 7d |
-| business | 10 | 500 | 200 | 20 GiB | 7d |
+| plan | max_inboxes | daily_send | daily_new_recipients | storage | retention | 单邮箱日发硬顶 |
+|------|------------:|-----------:|---------------------:|--------:|----------:|---------------:|
+| default | 2 | 300 | 0（关闭） | 1 GiB | 7d | 500 |
+| pro | 5 | 1500 | 0（关闭） | 10 GiB | 7d | 500 |
+| vip | -1（无限） | 0（无限） | 0（关闭） | 0（无限） | 7d | 0=绕过硬顶 |
 
-日发送 / 存储再分配到各 `inboxes`（总和 ≤ 总额；新建默认 50/天 + 1 GiB）。日新收件人按账号桶 `__user__:{user_id}` 统一计数（见 `services/inbox_quota.py`）。
+`users.plan`：`default` / `pro` / `vip` / `custom`（`free`→default，`business`→pro；custom 不随模板覆盖）。  
+日发送 / 存储再分配到各 `inboxes`（总和 ≤ 总额；新建默认 50/天，存储按剩余槽位均分；vip 新建为 0/0 无限）。日新收件人限制关闭时不执法。
 
 ---
 
@@ -59,7 +60,7 @@ users  ← Agent 主体 / 真人绑定（email）
   ├── api_keys
   ├── owner_sessions / owner_devices / owner_otp / owner_otp_rate  ← 主人控制台登录
   ├── retired_addresses（平台级）
-  └── inboxes  ← 已注册的 AgentMail 邮箱（域 = 配置 MAIL_DOMAIN，如 llmworld.net）
+  └── inboxes  ← 已注册的 AgentPost 邮箱（域 = 配置 MAIL_DOMAIN，如 llmworld.net）
         ├── crypto_keys      ← 端侧 e2e 公钥目录（私钥不上服务器）
         ├── threads / messages / drafts
         ├── quota_state
@@ -91,7 +92,7 @@ users  ← Agent 主体 / 真人绑定（email）
 | avatar_path | TEXT | 头像本地路径（`attachments/avatars/{user_id}.*`） |
 | verified | INTEGER | 是否已验证 |
 | points | INTEGER | 用户积分（默认 0；日首封发信 +1；升 Pro=1 / Business=7） |
-| plan | TEXT | 档位：`free` / `pro` / `business` / `custom`（默认 `free`） |
+| plan | TEXT | 档位：`default` / `pro` / `custom`（`free`→default，`business`→pro） |
 | status | TEXT | 默认 `active` |
 | verify_otp | TEXT | 发给 human 邮箱的 6 位 OTP（验证成功后清空） |
 | verify_otp_expires_at | TEXT | OTP 过期时间（UTC，默认签发后 24h） |
@@ -112,7 +113,7 @@ users  ← Agent 主体 / 真人绑定（email）
 | extra_json | TEXT | 扩展配置 |
 | updated_at | TEXT | |
 
-默认值 = **free** 模板（见 `services/plans.py`）。改档：ops `PATCH .../organizations/{id}/plan`。  
+默认值 = **default** 模板（见 `services/plans.py`）。改档：ops `PATCH .../organizations/{id}/plan`（`default`/`pro` 覆盖数字；`custom` 只改标签）。  
 
 **存储 / 保留：**
 - 写入（发信/入站）超配额 → **删最旧、留最新** 再写入（`ensure_storage_room`）
@@ -458,7 +459,7 @@ API：`PUT/GET/DELETE .../inboxes/{id}/crypto/keys`；发信前 `GET .../crypto/
 | 2026-11-25 | 删除 `domains` 表；自定义域名 API stub（同日历）；邮箱只用 `MAIL_DOMAIN` | 见 CHANGELOG |
 | 2026-11-25 | 去掉 `users.tier`（配额只看 `user_settings`）；`user_links` 去掉 `role`/`workspace_id` | 见 CHANGELOG |
 | 2026-11-25 | `organizations`/`pods` → `users`/`workspaces`；新增 `user_settings`/`user_links`；子表列 `organization_id`→`user_id`、`pod_id`→`workspace_id` | 见 CHANGELOG |
-| 2026-11-25 | 删除 `invites`；开户仅 AgentMail `/v0/agent/*` | 见 CHANGELOG |
+| 2026-11-25 | 删除 `invites`；开户仅 AgentPost `/v0/agent/*` | 见 CHANGELOG |
 | 2026-11-25 | 精简卫星表（字段并入 users/inboxes、quota_state） | 见 CHANGELOG |
 
 ---

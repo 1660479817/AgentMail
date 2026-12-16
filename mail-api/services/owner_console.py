@@ -53,7 +53,7 @@ def me_payload(store: Store, user_id: str, email: Optional[str]) -> dict[str, An
         "company": profile["company"],
         "has_avatar": profile["has_avatar"],
         "avatar_url": profile["avatar_url"],
-        "plan": user["plan"] if user else "free",
+        "plan": (user["plan"] if user else None) or "default",
         "points": pts["points"],
         "points_meta": pts,
         "verified": bool(user["verified"]) if user else False,
@@ -200,6 +200,7 @@ def update_inbox(
             new_send = int(daily_send_limit)
         if storage_quota_bytes is not None:
             new_storage = int(storage_quota_bytes)
+        # Finite-plan rejection of 0-sentinel is enforced inside assert_allocation_fits.
         if daily_send_limit is not None or storage_quota_bytes is not None:
             assert_allocation_fits(
                 store,
@@ -397,10 +398,14 @@ def get_inbox(store: Store, user_id: str, inbox_id: str) -> dict[str, Any]:
         "day": day,
         "limit": daily,
         "sent": sent,
-        "remaining": max(0, daily - sent),
+        # daily <= 0 → unlimited (vip); remaining is null
+        "remaining": None if daily <= 0 else max(0, daily - sent),
+        "unlimited": daily <= 0,
         "new_recipients_limit": new_lim,
         "new_recipients_used": new_used,
-        "new_recipients_remaining": max(0, new_lim - new_used),
+        "new_recipients_remaining": (
+            None if new_lim <= 0 else max(0, new_lim - new_used)
+        ),
     }
     out["quota_allocation"] = {
         "account": acct,
@@ -481,6 +486,7 @@ def list_messages(
     direction: str = "inbound",
     limit: int = 20,
     offset: int = 0,
+    q: Optional[str] = None,
 ) -> dict[str, Any]:
     from serializers import message_out
     from services.retention import retention_cutoff_for_user, within_retention
@@ -490,6 +496,7 @@ def list_messages(
         raise_error(422, "validation_error", "direction must be inbound|outbound", code="validation_error")
     limit = max(1, min(int(limit or 20), 50))
     offset = max(0, int(offset or 0))
+    needle = (q or "").strip().lower()
 
     with store.conn() as c:
         inbox = c.execute(
@@ -516,6 +523,17 @@ def list_messages(
             continue
         if direction == "inbound" and is_sent:
             continue
+        if needle:
+            hay = " ".join(
+                [
+                    str(out.get("subject") or ""),
+                    str(out.get("from_") or out.get("from") or ""),
+                    " ".join(str(x) for x in (out.get("to") or [])),
+                    str(out.get("preview") or out.get("text_preview") or ""),
+                ]
+            ).lower()
+            if needle not in hay:
+                continue
         out["direction"] = "outbound" if is_sent else "inbound"
         filtered.append(out)
     page = filtered[offset : offset + limit]
@@ -525,8 +543,45 @@ def list_messages(
         "limit": limit,
         "offset": offset,
         "direction": direction,
+        "q": q or None,
         "messages": page,
         "has_more": offset + limit < len(filtered),
+    }
+
+
+def get_inbox_api_key(store: Store, user_id: str, inbox_id: str) -> dict[str, Any]:
+    """Reveal the current inbox API key (stored as mailbox password) for copy/connect."""
+    with store.conn() as c:
+        inbox = c.execute(
+            "SELECT inbox_id, email, password FROM inboxes"
+            " WHERE inbox_id=? COLLATE NOCASE AND user_id=?",
+            (inbox_id, user_id),
+        ).fetchone()
+        if not inbox:
+            raise_error(404, "not_found", "inbox not found", code="inbox_not_found")
+        key_row = c.execute(
+            "SELECT api_key_id, prefix, enabled FROM api_keys"
+            " WHERE user_id=? AND inbox_id=? COLLATE NOCASE AND enabled=1"
+            " ORDER BY created_at DESC LIMIT 1",
+            (user_id, inbox["inbox_id"]),
+        ).fetchone()
+    secret = store.get_inbox_secret(inbox["inbox_id"]) or (
+        inbox["password"] if "password" in inbox.keys() else None
+    )
+    if not secret:
+        raise_error(
+            404,
+            "not_found",
+            "api key not available; reclaim to mint a new one",
+            code="api_key_not_found",
+        )
+    return {
+        "inbox_id": inbox["inbox_id"],
+        "email": inbox["email"],
+        "api_key": secret,
+        "api_key_id": key_row["api_key_id"] if key_row else None,
+        "prefix": (key_row["prefix"] if key_row else str(secret)[:10]),
+        "enabled": bool(key_row["enabled"]) if key_row else True,
     }
 
 

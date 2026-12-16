@@ -47,7 +47,7 @@ def main() -> None:
 
     base = (ENV.get("MAILU_API_BASE") or "").strip()
     token = (ENV.get("MAILU_API_TOKEN") or "").strip()
-    host = (ENV.get("MAILU_API_HOST") or "mail.llmworld.net").strip()
+    host = (ENV.get("MAILU_API_HOST") or "agentmail.llmworld.net").strip()
     mailu_ok = mailu_fail = 0
     if base and token and drop_emails:
         with httpx.Client(

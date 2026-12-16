@@ -125,14 +125,23 @@ def _find_or_create_org(store: Store, human_email: str) -> str:
             return row["user_id"]
         if row and not int(row["verified"] or 0):
             # Promote previously unfinished OTP signup to verified owner org.
+            # Do NOT call apply_plan while this connection is open (nested conn / lock).
             org_id = row["user_id"]
             c.execute(
                 "UPDATE users SET verified=1, verify_otp=NULL, verify_otp_expires_at=NULL,"
                 " verify_otp_attempts=0, email=?, updated_at=? WHERE user_id=?",
                 (human_email, utc_now(), org_id),
             )
-            store.apply_plan(org_id, DEFAULT_PLAN)
-            return org_id
+            # Revoke any API keys minted during the unverified agent signup path.
+            c.execute(
+                "UPDATE api_keys SET enabled=0 WHERE user_id=?",
+                (org_id,),
+            )
+        else:
+            org_id = None
+    if org_id:
+        store.apply_plan(org_id, DEFAULT_PLAN)
+        return org_id
 
     org_id = new_id("org")
     now = utc_now()

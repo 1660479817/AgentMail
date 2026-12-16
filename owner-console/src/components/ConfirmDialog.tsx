@@ -1,14 +1,16 @@
 import { Button } from '@/components/ui/button'
 import { ModalShell } from '@/components/AgentConnectModal'
+import { useConsoleCopy } from '@/i18n/console'
 
 export function ConfirmDialog({
   open,
   title,
   description,
-  confirmLabel = '确认',
-  cancelLabel = '取消',
+  confirmLabel,
+  cancelLabel,
   destructive,
   busy,
+  error,
   onConfirm,
   onClose,
 }: {
@@ -19,9 +21,11 @@ export function ConfirmDialog({
   cancelLabel?: string
   destructive?: boolean
   busy?: boolean
+  error?: string | null
   onConfirm: () => void
   onClose: () => void
 }) {
+  const t = useConsoleCopy()
   if (!open) return null
   return (
     <ModalShell
@@ -29,16 +33,25 @@ export function ConfirmDialog({
       desc={<span className="whitespace-pre-line">{description}</span>}
       onClose={busy ? () => {} : onClose}
     >
+      {error ? (
+        <p
+          role="alert"
+          className="mb-3 rounded-md bg-danger-bg px-3 py-2 text-[13px] leading-[18px] text-danger"
+        >
+          {error}
+        </p>
+      ) : null}
       <div className="mt-2 flex justify-end gap-2">
-        <Button variant="outline" onClick={onClose} disabled={busy}>
-          {cancelLabel}
+        <Button variant="outline" type="button" onClick={onClose} disabled={busy}>
+          {cancelLabel ?? t.common.cancel}
         </Button>
         <Button
-          variant={destructive ? 'destructive' : 'ink'}
+          type="button"
+          variant={destructive ? 'danger' : 'primary'}
           onClick={onConfirm}
           disabled={busy}
         >
-          {busy ? '处理中…' : confirmLabel}
+          {busy ? t.common.processing : confirmLabel ?? t.common.confirm}
         </Button>
       </div>
     </ModalShell>

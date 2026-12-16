@@ -60,8 +60,11 @@ OPT_IN = frozenset()
 
 
 def effective_permissions(raw: Optional[dict[str, Any]]) -> dict[str, bool]:
-    """None/empty permissions => full access (all ALL_PERMISSIONS true)."""
-    if not raw:
+    """SQL NULL / missing permissions => full access.
+
+    Explicit empty object {} means no permissions (least privilege).
+    """
+    if raw is None:
         return {p: True for p in ALL_PERMISSIONS}
     out = {p: False for p in ALL_PERMISSIONS}
     for k, v in raw.items():

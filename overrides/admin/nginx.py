@@ -64,7 +64,7 @@ def _llmworld_secret_and_base():
             if secret:
                 break
     auth_url = os.environ.get(
-        "LLMWORLD_AUTH_URL", "https://mail.llmworld.net/internal/auth/imap"
+        "LLMWORLD_AUTH_URL", "https://agentmail.llmworld.net/internal/auth/imap"
     )
     # Derive API origin for /internal/smtp/check from auth URL when unset.
     check_url = (os.environ.get("LLMWORLD_SMTP_CHECK_URL") or "").strip()
@@ -73,7 +73,7 @@ def _llmworld_secret_and_base():
         if base.endswith("/internal/auth/imap"):
             check_url = base[: -len("/internal/auth/imap")] + "/internal/smtp/check"
         else:
-            check_url = "https://mail.llmworld.net/internal/smtp/check"
+            check_url = "https://agentmail.llmworld.net/internal/smtp/check"
     return secret, auth_url, check_url
 
 

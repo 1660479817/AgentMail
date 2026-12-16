@@ -1,0 +1,4 @@
+{{ SUBNET }}
+{% if SUBNET6 %}{{ SUBNET6 }}
+{% endif %}{% if RELAYNETS %}{% for net in RELAYNETS.replace(",", " ").split() if net %}{{ net }}
+{% endfor %}{% endif %}

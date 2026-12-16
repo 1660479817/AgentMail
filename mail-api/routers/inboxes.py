@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import sqlite3
 from typing import Any, Optional
 from urllib.parse import unquote
 
@@ -92,15 +93,19 @@ async def search_inboxes(
     offset = decode_page_token(page_token)
     like = f"%{q}%"
     with store.conn() as c:
+        q_sql = "SELECT * FROM inboxes WHERE user_id=? AND (email LIKE ? OR display_name LIKE ?)"
+        args: list[Any] = [auth.user_id, like, like]
+        if auth.workspace_id:
+            q_sql += " AND workspace_id=?"
+            args.append(auth.workspace_id)
+        if auth.inbox_id:
+            q_sql += " AND inbox_id=? COLLATE NOCASE"
+            args.append(auth.inbox_id)
+        total = c.execute(f"SELECT COUNT(*) AS n FROM ({q_sql})", args).fetchone()["n"]
         rows = c.execute(
-            "SELECT * FROM inboxes WHERE user_id=? AND (email LIKE ? OR display_name LIKE ?) "
-            "ORDER BY created_at DESC LIMIT ? OFFSET ?",
-            (auth.user_id, like, like, limit, offset),
+            q_sql + " ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            (*args, limit, offset),
         ).fetchall()
-        total = c.execute(
-            "SELECT COUNT(*) AS n FROM inboxes WHERE user_id=? AND (email LIKE ? OR display_name LIKE ?)",
-            (auth.user_id, like, like),
-        ).fetchone()["n"]
     return {
         "count": total,
         "limit": limit,
@@ -139,30 +144,6 @@ async def create_inbox(
     email = f"{username}@{domain}"
     settings = store.get_user_settings(auth.user_id)
     max_inboxes = int(settings.get("max_inboxes") or 0)
-    with store.conn() as c:
-        if c.execute("SELECT 1 FROM retired_addresses WHERE address=? COLLATE NOCASE", (email,)).fetchone():
-            raise_error(409, "conflict", "address is retired", code="address_retired")
-        if c.execute("SELECT 1 FROM inboxes WHERE email=? COLLATE NOCASE", (email,)).fetchone():
-            raise_error(409, "conflict", "inbox already exists", code="inbox_exists")
-        if body.client_id:
-            existing = c.execute(
-                "SELECT * FROM inboxes WHERE user_id=? AND client_id=?",
-                (auth.user_id, body.client_id),
-            ).fetchone()
-            if existing:
-                return inbox_out(existing)
-        inbox_count = c.execute(
-            "SELECT COUNT(*) AS n FROM inboxes WHERE user_id=?",
-            (auth.user_id,),
-        ).fetchone()["n"]
-        if max_inboxes >= 0 and inbox_count >= max_inboxes:
-            raise_error(
-                403,
-                "limit_exceeded",
-                f"max inboxes reached ({inbox_count}/{max_inboxes})",
-                code="max_inboxes_exceeded",
-                fix="Delete an inbox or ask ops to raise user_settings.max_inboxes",
-            )
     workspace_id = auth.workspace_id or store.default_pod_id(auth.user_id)
     now = utc_now()
     status = body.status or "active"
@@ -174,32 +155,60 @@ async def create_inbox(
 
     from services.inbox_quota import default_allocation
 
-    alloc = default_allocation(store, auth.user_id)
-
-    with store.conn() as c:
-        c.execute(
-            "INSERT INTO inboxes(inbox_id,user_id,workspace_id,email,display_name,client_id,status,"
-            "deactivate_at,signature_json,metadata_json,daily_send_limit,storage_quota_bytes,"
-            "created_at,updated_at)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (
-                email,
-                auth.user_id,
-                workspace_id,
-                email,
-                body.display_name,
-                body.client_id,
-                status,
-                body.deactivate_at,
-                json.dumps(body.signature) if body.signature is not None else None,
-                json.dumps(body.metadata or {}),
-                alloc["daily_send_limit"],
-                alloc["storage_quota_bytes"],
-                now,
-                now,
-            ),
-        )
-        row = c.execute("SELECT * FROM inboxes WHERE inbox_id=?", (email,)).fetchone()
+    # Count and insert share one write transaction so a concurrent create cannot
+    # pass the cap check and then insert. Unique email/inbox_id races become 409.
+    try:
+        with store.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if c.execute("SELECT 1 FROM retired_addresses WHERE address=? COLLATE NOCASE", (email,)).fetchone():
+                raise_error(409, "conflict", "address is retired", code="address_retired")
+            if c.execute("SELECT 1 FROM inboxes WHERE email=? COLLATE NOCASE", (email,)).fetchone():
+                raise_error(409, "conflict", "inbox already exists", code="inbox_exists")
+            if body.client_id:
+                existing = c.execute(
+                    "SELECT * FROM inboxes WHERE user_id=? AND client_id=?",
+                    (auth.user_id, body.client_id),
+                ).fetchone()
+                if existing:
+                    return inbox_out(existing)
+            inbox_count = c.execute(
+                "SELECT COUNT(*) AS n FROM inboxes WHERE user_id=?",
+                (auth.user_id,),
+            ).fetchone()["n"]
+            if max_inboxes >= 0 and inbox_count >= max_inboxes:
+                raise_error(
+                    403,
+                    "limit_exceeded",
+                    f"max inboxes reached ({inbox_count}/{max_inboxes})",
+                    code="max_inboxes_exceeded",
+                    fix="Delete an inbox or ask ops to raise user_settings.max_inboxes",
+                )
+            alloc = default_allocation(store, auth.user_id)
+            c.execute(
+                "INSERT INTO inboxes(inbox_id,user_id,workspace_id,email,display_name,client_id,status,"
+                "deactivate_at,signature_json,metadata_json,daily_send_limit,storage_quota_bytes,"
+                "created_at,updated_at)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    email,
+                    auth.user_id,
+                    workspace_id,
+                    email,
+                    body.display_name,
+                    body.client_id,
+                    status,
+                    body.deactivate_at,
+                    json.dumps(body.signature) if body.signature is not None else None,
+                    json.dumps(body.metadata or {}),
+                    alloc["daily_send_limit"],
+                    alloc["storage_quota_bytes"],
+                    now,
+                    now,
+                ),
+            )
+            row = c.execute("SELECT * FROM inboxes WHERE inbox_id=?", (email,)).fetchone()
+    except sqlite3.IntegrityError:
+        raise_error(409, "conflict", "inbox already exists", code="inbox_exists")
 
     store.upsert_user_link(
         user_id=auth.user_id,
@@ -325,7 +334,10 @@ async def delete_inbox(
             "email": row["email"],
             "confirm_token": token,
             "expires_at": exp,
-            "warning": "Confirming deletes this inbox and permanently retires the address; it cannot be recreated.",
+            "warning": (
+                "Confirming permanently deletes this inbox (messages, threads, drafts, "
+                "attachments, and API keys) and retires the address; it cannot be recreated."
+            ),
             "confirm": f"DELETE /v0/inboxes/{row['inbox_id']}?confirm_token={token}",
         }
 
@@ -362,6 +374,9 @@ async def delete_inbox(
         c.execute("DELETE FROM inboxes WHERE inbox_id=?", (row["inbox_id"],))
         c.execute("DELETE FROM pending_deletes WHERE token=?", (confirm_token,))
         c.execute("DELETE FROM pending_deletes WHERE inbox_id=?", (row["inbox_id"],))
+    from services.inbox_lifecycle import purge_inbox_data
+
+    purge_inbox_data(store, row["inbox_id"])
     try:
         from services.mailu_client import deprovision_mailbox
 

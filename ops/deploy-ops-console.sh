@@ -23,11 +23,10 @@ ssh -o BatchMode=yes "$REMOTE" bash -s <<EOF
 set -euo pipefail
 mkdir -p /opt/llmworld-ops-console /etc/nginx/snippets
 if [[ ! -f /etc/nginx/ops-allow.conf ]]; then
-  # 首装默认放行全部，避免把自己锁在门外；上线后请改回白名单
-  cat >/etc/nginx/ops-allow.conf <<'ALLOW'
-allow all;
-# 生产请改为 IP 白名单，见 ops-allow.conf.example
-ALLOW
+  # Default: deny all. Operators must edit allow list before public use.
+  # To temporarily open from this host only, add: allow 127.0.0.1;
+  cp /tmp/ops-allow.conf.example /etc/nginx/ops-allow.conf
+  echo "Wrote /etc/nginx/ops-allow.conf from example (deny-by-default). Edit allow list as needed."
 fi
 
 cd /opt/llmworld-ops-console
@@ -58,7 +57,7 @@ else:
 PY
 nginx -t
 systemctl reload nginx
-echo "ops console: https://mail.llmworld.net/ops/"
+echo "ops console: https://agentmail.llmworld.net/ops/"
 curl -sS -o /dev/null -w "local:%{http_code}\n" http://127.0.0.1:8090/
-curl -skS -o /dev/null -w "public:%{http_code}\n" https://127.0.0.1/ops/ -H 'Host: mail.llmworld.net'
+curl -skS -o /dev/null -w "public:%{http_code}\n" https://127.0.0.1/ops/ -H 'Host: agentmail.llmworld.net'
 EOF

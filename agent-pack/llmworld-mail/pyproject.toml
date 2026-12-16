@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llmworld-agentpost"
+version = "0.1.2"
+description = "CLI for AgentPost / llmworld Mail (agentmail.llmworld.net /v0)"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+authors = [{ name = "llmworld" }]
+keywords = ["llmworld", "agentpost", "email", "agent", "cli"]
+dependencies = []
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Environment :: Console",
+  "Topic :: Communications :: Email",
+]
+
+[project.urls]
+Homepage = "https://agentmail.llmworld.net"
+Documentation = "https://agentmail.llmworld.net/llms.txt"
+"MCP" = "https://agentmail.llmworld.net/mcp"
+"Skill" = "https://agentmail.llmworld.net/skills/llmworld-mail/SKILL.md"
+
+[project.scripts]
+llmworld-agentpost = "llmworld_agentpost.cli:main"
+# Temporary alias for older docs / scripts
+llmworld-agentmail = "llmworld_agentpost.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["llmworld_agentpost*"]

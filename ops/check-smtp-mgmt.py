@@ -132,7 +132,7 @@ def main() -> int:
             msg["Subject"] = f"[smtp-mgmt-check] system {int(time.time())}"
             msg.set_content("system smtp path check")
             with smtplib.SMTP(
-                env.get("SMTP_HOST", "mail.llmworld.net"),
+                env.get("SMTP_HOST", "agentmail.llmworld.net"),
                 int(env.get("SMTP_PORT", "587")),
                 timeout=30,
             ) as s:
@@ -153,7 +153,7 @@ def main() -> int:
             msg["Subject"] = f"[smtp-mgmt-check] agent-smtp {int(time.time())}"
             msg.set_content("agent smtp path under quota gate")
             with smtplib.SMTP(
-                env.get("SMTP_HOST", "mail.llmworld.net"), 587, timeout=45
+                env.get("SMTP_HOST", "agentmail.llmworld.net"), 587, timeout=45
             ) as s:
                 s.ehlo()
                 s.starttls()
@@ -166,7 +166,7 @@ def main() -> int:
 
         token = (
             pwd
-            if pwd.startswith(("am_", "ak_", "llm_", "sk_"))
+            if pwd.startswith(("am_", "ak_", "llm_", "sk-", "sk_"))
             else None
         )
         if not token:

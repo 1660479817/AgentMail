@@ -1,6 +1,6 @@
 # llmworld 邮件后端 · API
 
-> 本文描述**控制面应具备的接口面**：先全量对齐 AgentMail，再叠加 llmworld 扩展。  
+> 本文描述**控制面应具备的接口面**：先全量对齐 AgentPost，再叠加 llmworld 扩展。  
 > **不是**「给 Agent 的最小对接清单」——那个子集要等本面稳定后再裁。
 
 相关文档：[README.md](./README.md)（目标与架构）· [OPS.md](./OPS.md)（部署）
@@ -11,13 +11,13 @@
 
 | 项 | 说明 |
 |----|------|
-| 产品参考 | [AgentMail](https://www.agentmail.to/) / 上游能力说明（例：[相关帖](https://x.com/agentmail/status/2122751699039465773)） |
+| 产品参考 | [AgentPost](https://www.agentmail.to/) / 上游能力说明（例：[相关帖](https://x.com/agentmail/status/2122751699039465773)） |
 | HTTP 契约 | 仓库 `specs/agentmail.openapi.json`（上游 OpenAPI 快照） |
-| 实时 | `specs/agentmail.asyncapi.json`（WebSocket 等，若线上启用） |
-| 本机发布契约 | `GET https://mail.llmworld.net/specs/openapi.json` |
-| 实现进度 | `GET https://mail.llmworld.net/compat/status` |
+| 实时 | AsyncAPI / WebSocket 已下线（不再对外提供） |
+| 本机发布契约 | `GET https://agentmail.llmworld.net/specs/openapi.json` |
+| 实现进度 | `GET https://agentmail.llmworld.net/compat/status` |
 
-**原则：** `/v0` 下（除我们自己的 extensions）路径大体跟 AgentMail；**本部署已落地/未落地的语义以本文 + [zh/AgentMail.md](./zh/AgentMail.md) + CHANGELOG 为准**。线上 `specs/openapi.json` 主要是上游路径/schema 快照，不会自动写进「DSN 未接线」这类运营状态。
+**原则：** `/v0` 下（除我们自己的 extensions）路径大体跟 AgentPost；**本部署已落地/未落地的语义以本文 + [zh/AgentPost.md](./zh/AgentPost.md) + CHANGELOG 为准**。线上 `specs/openapi.json` 主要是上游路径/schema 快照，不会自动写进「DSN 未接线」这类运营状态。
 
 **鉴权（兼容面通用）：** `Authorization: Bearer <api_key>`（或等价 API Key 头，与上游/SDK 一致）。Key 在控制台或 `api-keys` 资源中管理。
 
@@ -25,8 +25,8 @@
 
 ```
 POST /v0/agent/provision {human_email, username}
-  → 建箱 + 向主人发一次性领取邮件（链接 /app/claim/{token}）
-GET  /v0/agent/claim/{token}   # 或打开 /app/claim/{token} 人话页
+  → 建箱 + 向主人邮箱正文下发 API Key（无 claim 链接）
+GET  /v0/agent/claim/{token}   # 仅兼容旧领取链接（已弃用）
   → 一次性返回 api_key（约 24h，用后作废）
 ```
 
@@ -34,7 +34,7 @@ GET  /v0/agent/claim/{token}   # 或打开 /app/claim/{token} 人话页
 - 按 `human_email` 复用/创建已验证 org，套用 **free** 档；创建 inbox 受 `max_inboxes` 约束。  
 - 同 `human_email` 有开通频控（约 60s 间隔、每日上限）。  
 - **完整 `api_key` 只在 claim 返回**，不在 provision 响应里。  
-- 主人控制台：`https://mail.llmworld.net/app/`（外部邮箱 OTP；见 §2.3）。
+- 主人控制台：`https://agentmail.llmworld.net/app/`（外部邮箱 OTP；见 §2.3）。
 
 **旧 OTP 路径（保留，暂不推荐）：**
 
@@ -50,18 +50,18 @@ POST /v0/agent/sign-up → POST /v0/agent/human → POST /v0/agent/verify {otp_c
 - 本域：`POST .../messages/send` 对本域 inbox（含自发）即时写 unread 入站投影；不依赖 SMTP/IMAP 才可见。
 - **投递现状：** 出站 `delivery_status` 目前稳定停在 `accepted`；`message.delivered`/`bounced` **未接通**（DSN→`/internal/delivery` 未接线）。OpenAPI/字段预留了状态机，但生产不要当可用。
 
-**关于 `https://mail.llmworld.net/specs/openapi.json`：** 主体是上游 AgentMail 契约快照（路径/schema），**不是**本部署变更说明书。llmworld 增量（二次确认删箱、游标语义、幂等 409、投递现状、`max_inboxes` 取值路径等）以 **[zh/AgentMail.md](./zh/AgentMail.md) / API.md / CHANGELOG.md** 为准；该 JSON 不会逐条反映本仓每次协议修订。
+**关于 `https://agentmail.llmworld.net/specs/openapi.json`：** 主体是上游 AgentMail 契约快照（路径/schema），**不是**本部署变更说明书。llmworld 增量（二次确认删箱、游标语义、幂等 409、投递现状、`max_inboxes` 取值路径等）以 **[zh/AgentPost.md](./zh/AgentPost.md) / API.md / CHANGELOG.md** 为准；该 JSON 不会逐条反映本仓每次协议修订。
 
 **邮局协议（与 HTTP 并列，也属兼容面）：**
 
-| 协议 | 用途 | 约定（与 AgentMail 同类产品一致） |
+| 协议 | 用途 | 约定（与 AgentPost 同类产品一致） |
 |------|------|-----------------------------------|
 | SMTP | 出站投递 | 使用已开通邮箱 + API Key 作 SMTP 密码（具体主机见运维配置）。**与 API 发信同等计入日配额 / 积分 / 控制台发信记录**；超限 AUTH 或提交会被拒 |
 | IMAP | 收信客户端 | 同上；控制面 sync：`INBOX`→入站，`Sent`→出站投影（按 `external_message_id` 与 API 去重） |
 
 ---
 
-## 1. AgentMail 兼容清单（上游 OpenAPI）
+## 1. AgentPost 兼容清单（上游 OpenAPI）
 
 上游黄金契约 `specs/agentmail.openapi.json`：约 **122** 个 path、**191** 个 HTTP operation（标签分组如下）。
 
@@ -465,20 +465,20 @@ POST /v0/agent/sign-up → POST /v0/agent/human → POST /v0/agent/verify {otp_c
 
 ## 2. llmworld 扩展（特色，非上游）
 
-前缀：`/v0/extensions/llmworld`。调用方若只认 AgentMail SDK，可忽略本节。
+前缀：`/v0/extensions/llmworld`。调用方若只认 AgentPost SDK，可忽略本节。
 
-### 2.1 档位与限额（产品策略）
+### 2.1 限额（产品策略）
 
-模板源码：`mail-api/services/plans.py`。限额物化到 `user_settings`；`users.plan` 记录档位名。
+模板源码：`mail-api/services/plans.py` → `PLAN_LIMITS`。限额物化到 `user_settings`；`users.plan` 为 `default` / `pro` / `vip` / `custom`（`free`→default，`business`→pro）。ops：`PATCH /v0/extensions/llmworld/ops/organizations/{id}/plan`。
 
-| 档位 | inbox | 日发（主账号） | 日新收件人（主账号） | 存储（主账号） | 消息保留 |
-|------|------:|---------------:|---------------------:|---------------:|---------:|
-| `free` | 1 | 50 | 50 | 1 GiB | 7 天 |
-| `pro` | 3 | 100 | 100 | 5 GiB | 7 天 |
-| `business` | 10 | 500 | 200 | 20 GiB | 7 天 |
-| `custom` | ops 手工改 `user_settings`；`plan` 标记为 custom | | | | |
+| 档位 | 邮箱数 | 日发（主账号池） | 存储 | 日新收件人 | 保留 | 单邮箱日发硬顶 |
+|------|------:|-----------------:|-----:|-----------:|-----:|---------------:|
+| `default` | 2 | 300 | 1 GiB | 关闭（0） | 7 天 | 500 |
+| `pro` | 5 | 1500 | 10 GiB | 关闭（0） | 7 天 | 500 |
+| `vip` | 无限（-1） | 无限（0） | 无限（0） | 关闭（0） | 7 天 | 0 绕过硬顶 |
+| `custom` | ops 手工改 `user_settings`；改档不覆盖数字 | | | | | |
 
-日发送 / 存储写入 `user_settings` 为总额，再分配到 `inboxes.daily_send_limit` / `inboxes.storage_quota_bytes`（总和 ≤ 总额；新建默认 50/天 + 1 GiB）。日新收件人按主账号桶 `__user__:{user_id}` 统一计数。日配额 / 日积分按 **北京时间（Asia/Shanghai）0 点** 换日，不是 UTC。
+日发送 / 存储写入 `user_settings` 为总额，再分配到 `inboxes.daily_send_limit` / `inboxes.storage_quota_bytes`（总和 ≤ 总额；新建默认 50/天，存储按剩余槽位均分）。日新收件人按主账号桶 `__user__:{user_id}` 统一计数。日配额按 **北京时间（Asia/Shanghai）0 点** 换日，不是 UTC。
 
 其它策略（`services/mail_policy.py`）：发信 ≤50 收件人；附件 ≤10 个 / 单文件 ≤10MB / 合计 ≤25MB；禁可执行后缀；冷启动须单收件人 + `List-Unsubscribe`；入站 SPF/DKIM/DMARC fail 剥正文只发 `message.security.review`。
 
@@ -505,7 +505,7 @@ POST /v0/agent/sign-up → POST /v0/agent/human → POST /v0/agent/verify {otp_c
 | `GET` | `/v0/extensions/llmworld/ops/stats/overview` | 总览：org / inbox / message(今日) / api_key 计数 |
 | `GET` | `/v0/extensions/llmworld/ops/organizations` | 组织分页列表 |
 | `GET` | `/v0/extensions/llmworld/ops/organizations/{organization_id}` | 组织详情 + pods / plan / settings |
-| `PATCH` | `/v0/extensions/llmworld/ops/organizations/{organization_id}/plan` | 改档：`{"plan":"free\|pro\|business\|custom"}` |
+| `PATCH` | `/v0/extensions/llmworld/ops/organizations/{organization_id}/plan` | 改档：`{"plan":"free\|pro\|vip\|business\|custom"}` |
 | `GET` | `/v0/extensions/llmworld/ops/plans` | 返回各档限额模板 |
 | `GET` | `/v0/extensions/llmworld/ops/inboxes` | Inbox 分页/搜索 |
 | `GET` | `/v0/extensions/llmworld/ops/inboxes/{inbox_id}` | Inbox 详情（无密码明文） |
@@ -515,19 +515,19 @@ POST /v0/agent/sign-up → POST /v0/agent/human → POST /v0/agent/verify {otp_c
 
 运营台鉴权：`Authorization: Bearer <api_key>`，须为**无限制 Key**（`permissions` 为空），且 `organization_id` 属于 `OPS_ORG_IDS`（默认含 `DEFAULT_ORG_ID` / `org_llmworld`）。邮箱级 / 受限 Key → 403。
 
-网页运营台：`https://mail.llmworld.net/ops/`（目前只读浏览为主；改档走上述 PATCH；不计入 AgentMail 兼容）。
+网页运营台：`https://agentmail.llmworld.net/ops/`（目前只读浏览为主；改档走上述 PATCH；不计入 AgentPost 兼容）。
 
 ### 2.3 主人控制台（Owner Console）
 
-网页：`https://mail.llmworld.net/app/`（与 ops 分离；不做 Webmail）。  
+网页：`https://agentmail.llmworld.net/`（与 ops 分离；不做 Webmail）。  
 鉴权：外部邮箱 OTP → `owner_session`（`Authorization: Bearer ow_…`，约 7 天）+ 本机 `device_token`（`od_…`，约 90 天，可一键换新会话）。  
-邮件频控（登录 OTP 与 reclaim 共用 `owner_otp_rate`）：同邮箱 **60s** 间隔、每日 **10** 封；OTP **10 分钟**有效、最多 **5** 次错试。未知邮箱返回统一成功文案（不枚举账号）。  
+**登录即注册**：未绑定邮箱也可请求 OTP；首次校验成功时创建 verified free org（尚无 inbox）。邮件频控（登录 OTP 与 reclaim 共用 `owner_otp_rate`）：同邮箱 **60s** 间隔、每日 **10** 封；OTP **10 分钟**有效、最多 **5** 次错试。  
 `logout` 只作废 session，不清设备绑定；「忘记此设备」走 `login/device/revoke`。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| `POST` | `/v0/extensions/llmworld/owner/login/request` | `{email}` 发登录 OTP |
-| `POST` | `/v0/extensions/llmworld/owner/login/verify` | `{email,otp_code}` → `owner_session` + `device_token` |
+| `POST` | `/v0/extensions/llmworld/owner/login/request` | `{email}` 发登录 OTP（未注册也可） |
+| `POST` | `/v0/extensions/llmworld/owner/login/verify` | `{email,otp_code}` → 必要时建号 → `owner_session` + `device_token` |
 | `POST` | `/v0/extensions/llmworld/owner/login/device` | `{device_token}` → 新 `owner_session`（滑动续期设备） |
 | `POST` | `/v0/extensions/llmworld/owner/login/device/revoke` | `{device_token}` 解除本机绑定 |
 | `POST` | `/v0/extensions/llmworld/owner/logout` | 作废 session（保留 device） |
@@ -536,7 +536,7 @@ POST /v0/agent/sign-up → POST /v0/agent/human → POST /v0/agent/verify {otp_c
 | `POST` | `/v0/extensions/llmworld/owner/me/avatar` | 上传头像（multipart `file`；≤1MiB；边长 64–2048；控制台会先压到 ≤1024px） |
 | `GET` | `/v0/extensions/llmworld/owner/me/avatar` | 读取头像（需 owner session） |
 | `DELETE` | `/v0/extensions/llmworld/owner/me/avatar` | 删除头像 |
-| `POST` | `/v0/extensions/llmworld/owner/upgrade` | 积分升档：`{"target_plan":"pro\|business"}`（Free→Pro=1，Pro→Business=7） |
+| `POST` | `/v0/extensions/llmworld/owner/upgrade` | 已下线（`410 upgrade_disabled`）；多档位已取消 |
 | `GET` | `/v0/extensions/llmworld/owner/overview` | 总览卡片 + 名下邮箱 |
 | `GET` | `/v0/extensions/llmworld/owner/inboxes` | 邮箱列表 |
 | `GET` | `/v0/extensions/llmworld/owner/inboxes/{inbox_id}` | 详情 + 配额 + IMAP/SMTP 提示 |
@@ -548,7 +548,7 @@ POST /v0/agent/sign-up → POST /v0/agent/human → POST /v0/agent/verify {otp_c
 | `GET`/`POST`/`DELETE` | `/v0/extensions/llmworld/owner/webhooks` | Webhook 管理（列表不回 secret） |
 | `GET` | `/v0/extensions/llmworld/owner/claim/{token}` | SPA 领取 Key（与 `/v0/agent/claim/{token}` 同一次性消费） |
 
-开通邮件中的领取链接指向 **`/app/claim/{token}`**（人话页）；原始 JSON Claim 仍保留。
+开通邮件在正文中直接给出 API Key。旧的 `/app/claim/{token}` 人话页与 JSON Claim 仅作兼容保留。
 
 扩展会随产品迭代增减；**以线上 OpenAPI / 代码路由为准**，上表为常见面摘要。
 

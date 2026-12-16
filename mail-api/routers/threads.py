@@ -2,15 +2,14 @@ from __future__ import annotations
 
 import json
 from typing import Optional
-from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
+from access import require_owned_inbox, require_owned_thread
 from auth import AuthContext, require_auth
 from errors import raise_error
 from serializers import (
-    get_inbox,
     message_out,
     slice_by_page_token,
     thread_out,
@@ -81,12 +80,12 @@ async def list_threads(
     auth: AuthContext = Depends(require_auth),
 ):
     auth.require("message_read")
+    store = _store(request)
     if inbox_id:
-        inbox_id = unquote(inbox_id)
-        auth.assert_inbox(inbox_id)
+        inbox_id = require_owned_inbox(store, auth, inbox_id)["inbox_id"]
     if workspace_id:
         auth.assert_pod(workspace_id)
-    return _list_threads(_store(request), auth, inbox_id=inbox_id, workspace_id=workspace_id, limit=limit, page_token=page_token)
+    return _list_threads(store, auth, inbox_id=inbox_id, workspace_id=workspace_id, limit=limit, page_token=page_token)
 
 
 @router.get("/v0/threads/search")
@@ -102,7 +101,12 @@ async def search_threads(
     auth: AuthContext = Depends(require_auth),
 ):
     auth.require("message_read")
-    return _list_threads(_store(request), auth, inbox_id=unquote(inbox_id) if inbox_id else None, workspace_id=workspace_id, q=q, limit=limit, page_token=page_token)
+    store = _store(request)
+    if inbox_id:
+        inbox_id = require_owned_inbox(store, auth, inbox_id)["inbox_id"]
+    if workspace_id:
+        auth.assert_pod(workspace_id)
+    return _list_threads(store, auth, inbox_id=inbox_id, workspace_id=workspace_id, q=q, limit=limit, page_token=page_token)
 
 
 @router.get("/v0/threads/{thread_id}")
@@ -117,21 +121,15 @@ async def get_thread(
 ):
     auth.require("message_read")
     store = _store(request)
+    row, inbox = require_owned_thread(store, auth, thread_id, path_inbox_id=inbox_id)
     with store.conn() as c:
-        row = c.execute("SELECT * FROM threads WHERE thread_id=?", (thread_id,)).fetchone()
-        if not row:
-            raise_error(404, "not_found", "thread not found", code="thread_not_found")
-        if inbox_id and row["inbox_id"].lower() != unquote(inbox_id).lower():
-            raise_error(404, "not_found", "thread not found", code="thread_not_found")
-        auth.assert_inbox(row["inbox_id"])
         msgs = c.execute(
             "SELECT * FROM messages WHERE thread_id=? ORDER BY timestamp ASC", (thread_id,)
         ).fetchall()
-    inbox = get_inbox(store, row["inbox_id"])
-    cutoff = retention_cutoff_for_user(store, inbox["user_id"]) if inbox else None
+    cutoff = retention_cutoff_for_user(store, inbox["user_id"])
     if cutoff:
         msgs = [m for m in msgs if within_retention(m["timestamp"], cutoff)]
-        if not msgs and row.get("timestamp") and not within_retention(row["timestamp"], cutoff):
+        if not msgs and row["timestamp"] and not within_retention(row["timestamp"], cutoff):
             raise_error(404, "not_found", "thread not found", code="thread_not_found")
     return thread_out(row, [message_out(m) for m in msgs])
 
@@ -149,11 +147,11 @@ async def update_thread(
 ):
     auth.require("message_update")
     store = _store(request)
+    require_owned_thread(store, auth, thread_id, path_inbox_id=inbox_id)
     with store.conn() as c:
         row = c.execute("SELECT * FROM threads WHERE thread_id=?", (thread_id,)).fetchone()
         if not row:
             raise_error(404, "not_found", "thread not found", code="thread_not_found")
-        auth.assert_inbox(row["inbox_id"])
         labs = set(json.loads(row["labels_json"] or "[]"))
         for x in body.add_labels or []:
             labs.add(x)
@@ -179,11 +177,8 @@ async def delete_thread(
 ):
     auth.require("message_delete")
     store = _store(request)
+    require_owned_thread(store, auth, thread_id, path_inbox_id=inbox_id)
     with store.conn() as c:
-        row = c.execute("SELECT * FROM threads WHERE thread_id=?", (thread_id,)).fetchone()
-        if not row:
-            raise_error(404, "not_found", "thread not found", code="thread_not_found")
-        auth.assert_inbox(row["inbox_id"])
         c.execute("DELETE FROM messages WHERE thread_id=?", (thread_id,))
         c.execute("DELETE FROM threads WHERE thread_id=?", (thread_id,))
     return None
@@ -196,17 +191,14 @@ async def thread_attachment(
     thread_id: str,
     attachment_id: str,
     request: Request,
+    inbox_id: Optional[str] = None,
     auth: AuthContext = Depends(require_auth),
 ):
     auth.require("message_read")
     store = _store(request)
+    _thr, inbox = require_owned_thread(store, auth, thread_id, path_inbox_id=inbox_id)
+    cutoff = retention_cutoff_for_user(store, inbox["user_id"])
     with store.conn() as c:
-        thr = c.execute("SELECT * FROM threads WHERE thread_id=?", (thread_id,)).fetchone()
-        if not thr:
-            raise_error(404, "not_found", "thread not found", code="thread_not_found")
-        auth.assert_inbox(thr["inbox_id"])
-        inbox = get_inbox(store, thr["inbox_id"])
-        cutoff = retention_cutoff_for_user(store, inbox["user_id"]) if inbox else "0000"
         rows = c.execute(
             "SELECT attachments_json, timestamp FROM messages WHERE thread_id=? AND timestamp>=?",
             (thread_id, cutoff),

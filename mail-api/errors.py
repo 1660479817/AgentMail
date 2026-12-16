@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
 
-DOCS = "https://mail.llmworld.net/specs/openapi.json"
+DOCS = "https://agentmail.llmworld.net/specs/openapi.json"
 
 
 def error_body(

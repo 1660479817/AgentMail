@@ -19,3 +19,6 @@ compat/iso/.work/
 *.key
 
 .DS_Store
+*.egg-info/
+agent-pack/**/build/
+.cursor/

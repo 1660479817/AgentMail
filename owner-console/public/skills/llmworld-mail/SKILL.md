@@ -19,7 +19,7 @@ pip install -U llmworld-agentpost
 # China mirror:
 # pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -U llmworld-agentpost
 # Fallback wheel (may lag 0.2.0):
-# pip install https://agentmail.llmworld.net/skills/llmworld-mail/llmworld_agentpost-0.1.2-py3-none-any.whl
+# pip install https://agentmail.llmworld.net/skills/llmworld-mail/llmworld_agentpost-0.2.0-py3-none-any.whl
 
 # Skill (optional) — China: Gitee · Global: GitHub
 # npx skills add https://gitee.com/litongping/AgentMail.git

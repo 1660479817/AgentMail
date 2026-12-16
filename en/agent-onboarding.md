@@ -16,7 +16,7 @@ Your agent can provision programmatically. No console login is required for the 
 # Global (default)
 pip install llmworld-agentpost
 # China: pip install -i https://pypi.tuna.tsinghua.edu.cn/simple llmworld-agentpost
-# Fallback wheel: pip install https://agentmail.llmworld.net/skills/llmworld-mail/llmworld_agentpost-0.1.1-py3-none-any.whl
+# Fallback wheel: pip install https://agentmail.llmworld.net/skills/llmworld-mail/llmworld_agentpost-0.2.0-py3-none-any.whl
 
 llmworld-agentpost provision \
   --email <human_email> \

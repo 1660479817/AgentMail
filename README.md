@@ -89,10 +89,9 @@ Internet ──► 华为 Nginx/TLS
 | 路径 | 说明 |
 |------|------|
 | `mail-api/` | 控制面服务（唯一业务库 `mail_api.db`，表结构见 [DATABASE.md](./DATABASE.md)） |
-| `admin-api/` | **已退役**（见目录内 DEPRECATED.md；仅作历史/一次性迁库源） |
 | `owner-console/` | 主人控制台前端（OTP 登录、邮箱/Key/联系人） |
 | `ops/` | 部署与巡检（含 `cleanup-retention.sh`） |
-| `specs/` | OpenAPI（AsyncAPI / WebSocket 已下线） |
+| `specs/` | OpenAPI（Agent 子集见 `agent-openapi.json`） |
 | `compat/` | 兼容冒烟 / E2E；**本机隔离测试**见 `compat/iso/`（上线前必跑） |
 | `overrides/` | Mailu 覆盖配置 |
 | `agent-pack/llmworld-mail/` | Agent 侧 CLI + Skill（`llmworld-agentpost` 命令；见包内 README） |

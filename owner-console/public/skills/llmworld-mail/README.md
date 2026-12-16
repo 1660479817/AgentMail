@@ -42,7 +42,7 @@ export AGENTPOST_API_KEY="..."
 llmworld-agentpost --help
 ```
 
-Fallback wheel (0.1.2, includes `contacts`): https://agentmail.llmworld.net/skills/llmworld-mail/llmworld_agentpost-0.1.2-py3-none-any.whl
+Fallback wheel (0.2.0): https://agentmail.llmworld.net/skills/llmworld-mail/llmworld_agentpost-0.2.0-py3-none-any.whl
 
 ## Docs
 

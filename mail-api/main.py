@@ -3,13 +3,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.exceptions import HTTPException, RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from auth import bootstrap_admin_key, hash_token
+from auth import bootstrap_admin_key
 from config import (
     ATTACH_DIR,
     DB_PATH,
@@ -139,7 +139,6 @@ async def root():
         "openapi": "/specs/openapi.json",
         "agent_openapi": "/specs/agent-openapi.json",
         "mcp": "/mcp",
-        "asyncapi": "/specs/asyncapi.json",
         "docs": "/docs",
         "extensions": "/v0/extensions/llmworld",
         "agent_capabilities": "/v0/extensions/llmworld/agent/capabilities",
@@ -169,14 +168,6 @@ async def agent_openapi_spec():
     return JSONResponse({"error": "agent spec missing"}, status_code=404)
 
 
-@app.get("/specs/asyncapi.json")
-async def asyncapi_spec():
-    path = SPECS_DIR / "asyncapi.json"
-    if path.exists():
-        return FileResponse(path, media_type="application/json")
-    return JSONResponse({"error": "spec missing"}, status_code=404)
-
-
 @app.get("/compat/status")
 async def compat_status():
     implemented = [
@@ -199,7 +190,6 @@ async def compat_status():
         "files.stub",
         "apps.stub",
         "accounts.stub",
-        "websockets",
         "extensions.llmworld",
         "extensions.llmworld.agent",
         "mcp",
@@ -278,77 +268,6 @@ async def track_open(message_id: str):
                     workspace_id=inbox["workspace_id"],
                 )
     return Response(content=_PIXEL, media_type="image/gif")
-
-
-class ConnectionManager:
-    def __init__(self):
-        self.active: list[WebSocket] = []
-
-    async def connect(self, ws: WebSocket):
-        await ws.accept()
-        self.active.append(ws)
-
-    def disconnect(self, ws: WebSocket):
-        if ws in self.active:
-            self.active.remove(ws)
-
-    async def broadcast(self, message: dict):
-        dead = []
-        for ws in self.active:
-            try:
-                await ws.send_json(message)
-            except Exception:
-                dead.append(ws)
-        for ws in dead:
-            self.disconnect(ws)
-
-
-manager = ConnectionManager()
-
-
-@app.websocket("/v0")
-@app.websocket("/v0/ws")
-async def websocket_endpoint(websocket: WebSocket):
-    api_key = websocket.query_params.get("api_key") or websocket.query_params.get("token")
-    await manager.connect(websocket)
-    try:
-        if api_key:
-            row = app.state.store.get_key_by_hash(hash_token(api_key))
-            if not row:
-                await websocket.send_json({"type": "error", "message": "unauthorized"})
-                await websocket.close(code=4401)
-                return
-            await websocket.send_json(
-                {
-                    "type": "connected",
-                    "user_id": row["user_id"],
-                    "inbox_id": row.get("inbox_id"),
-                }
-            )
-        else:
-            await websocket.send_json({"type": "connected", "auth": "pending"})
-        while True:
-            data = await websocket.receive_text()
-            try:
-                msg = json.loads(data)
-            except json.JSONDecodeError:
-                msg = {"type": "ping"}
-            if msg.get("type") == "auth" and msg.get("api_key"):
-                row = app.state.store.get_key_by_hash(hash_token(msg["api_key"]))
-                if not row:
-                    await websocket.send_json({"type": "error", "message": "unauthorized"})
-                else:
-                    await websocket.send_json(
-                        {"type": "authenticated", "user_id": row["user_id"]}
-                    )
-            elif msg.get("type") in ("ping", "subscribe"):
-                await websocket.send_json(
-                    {"type": "pong", "subscribed": msg.get("event_types") or ["*"]}
-                )
-            else:
-                await websocket.send_json({"type": "ack"})
-    except WebSocketDisconnect:
-        manager.disconnect(websocket)
 
 
 def create_app() -> FastAPI:
